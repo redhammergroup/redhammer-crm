@@ -1286,7 +1286,7 @@ function renderPartnerForm(jobs){
     if(topic && appt && await scheduleAlarm(topic, j)) j.alarmFor=appt;
     const {error}=await sb.from("jobs").insert(row(j));
     if(error){ btn.disabled=false; btn.textContent="Book appointment"; msg.style.color="var(--red)"; msg.textContent="Didn't go through: "+error.message; return; }
-    if(topic) pushAlert(topic,{title:`New appointment from ${who}: ${j.name}`, message:`${j.address}\n${j.phone}${appt?"\nAppointment "+fdtLong(appt):""}`, priority:4, tags:"house"});
+    /* the "new lead" alert to Gabriel is sent by the database (lead-alerts.sql), so it can't be missed or sent twice */
     S.jobs[j.id]=j; toast("Appointment booked"); render();
   });
 }
@@ -1667,7 +1667,7 @@ function settingsView(){
       <ol class="small" style="margin:0;padding-left:20px;display:grid;gap:4px">
         <li>Install the free <b>ntfy</b> app from the Play Store.</li>
         <li>Open it, tap <b>+</b>, and enter your private topic exactly: <b class="num" style="user-select:all">${esc(S.settings.notifyTopic||"(creating…)")}</b></li>
-        <li>Tap <b>+</b> again and add the partner topic: <b class="num" style="user-select:all">${esc(S.settings.partnerTopic||"(creating…)")}</b> (Tony's bookings and their 1-hour alarms come here).</li>
+        <li>Tap <b>+</b> again and add the partner topic: <b class="num" style="user-select:all">${esc(S.settings.partnerTopic||"(creating…)")}</b> (1-hour alarms for Tony's bookings come here; new-lead alerts from anyone come to your private topic).</li>
         <li>Tap <b>Send test alarm</b> below.</li>
       </ol>
       <div class="row"><button class="btn" data-act="copy" data-v="${esc(S.settings.notifyTopic||"")}">Copy private topic</button><button class="btn" data-act="copy" data-v="${esc(S.settings.partnerTopic||"")}">Copy partner topic</button><button class="btn primary" data-act="testAlarm">Send test alarm</button></div>
