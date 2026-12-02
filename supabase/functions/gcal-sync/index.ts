@@ -143,10 +143,26 @@ async function sync() {
   return { put, removed };
 }
 
+// Test: one reusable event 10 minutes out whose pop-up reminder fires in about 5 minutes.
+async function testReminder() {
+  const id = "rhcrmtest0", start = Date.now() + 10 * 60_000;
+  const ev = {
+    summary: "Red Hammer CRM test reminder", description: "Test from the CRM calendar sync. Safe to delete.",
+    start: { dateTime: new Date(start).toISOString(), timeZone: TZ },
+    end: { dateTime: new Date(start + 15 * 60_000).toISOString(), timeZone: TZ },
+    status: "confirmed", reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 5 }] },
+  };
+  let r = await gcal("PUT", "/" + id, ev);
+  if (r.status === 404) r = await gcal("POST", "", { id, ...ev });
+  if (!r.ok) throw new Error(`Google refused test event: ${r.status} ${(await r.text()).slice(0, 300)}`);
+  return { test: "created", starts: new Date(start).toISOString() };
+}
+
 Deno.serve(async (req) => {
   try {
     const [cfg] = await sql`select secret from public.gcal_config where id = 1`;
     if (!cfg || req.headers.get("x-sync-secret") !== cfg.secret) return new Response("no", { status: 401 });
+    if (new URL(req.url).searchParams.has("test")) return Response.json(await testReminder());
     const result = await sync();
     await sql`update public.gcal_config set last_run = now(), last_error = null where id = 1`;
     return Response.json(result);
