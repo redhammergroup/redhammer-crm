@@ -106,14 +106,18 @@ async function removeEvent(jobId: string) {
 }
 
 /* ---------- the sync ---------- */
-async function sync() {
+// Runs inside one transaction holding a lock, so two runs never overlap and an older run can never
+// finish last and put back an appointment time that was just changed.
+// deno-lint-ignore no-explicit-any
+async function sync(tx: any) {
+  await tx`select pg_advisory_xact_lock(7274201)`;
   const now = Date.now();
-  const jobs = await sql<Job[]>`
+  const jobs: Job[] = await tx`
     select id, trade, stage, lost, data->>'appointmentAt' as appt, data->>'name' as name, data->>'address' as address,
            data->>'phone' as phone, data->>'email' as email, data->>'source' as source, data->>'sourceOther' as source_other,
            data->>'submittedBy' as submitted_by
     from public.jobs where data->>'appointmentAt' ~ '^[0-9]+$'`;
-  const synced = new Map((await sql`select job_id, synced_key, starts_at from public.gcal_events`).map((r) => [r.job_id, r]));
+  const synced = new Map((await tx`select job_id, synced_key, starts_at from public.gcal_events`).map((r: any) => [r.job_id, r]));
 
   let calls = 0, put = 0, removed = 0;
   const wanted = new Set<string>();
@@ -126,7 +130,7 @@ async function sync() {
     if (row?.synced_key === key) continue;
     if (calls++ >= MAX_CALLS) break;
     await putEvent(j);
-    await sql`insert into public.gcal_events (job_id, synced_key, starts_at, updated_at) values (${j.id}, ${key}, ${Number(j.appt)}, now())
+    await tx`insert into public.gcal_events (job_id, synced_key, starts_at, updated_at) values (${j.id}, ${key}, ${Number(j.appt)}, now())
               on conflict (job_id) do update set synced_key = excluded.synced_key, starts_at = excluded.starts_at, updated_at = now()`;
     put++;
   }
@@ -138,7 +142,7 @@ async function sync() {
       await removeEvent(jobId);
       removed++;
     }
-    await sql`delete from public.gcal_events where job_id = ${jobId}`;
+    await tx`delete from public.gcal_events where job_id = ${jobId}`;
   }
   return { put, removed };
 }
@@ -171,8 +175,11 @@ Deno.serve(async (req) => {
     if (!cfg || req.headers.get("x-sync-secret") !== cfg.secret) return new Response("no", { status: 401 });
     const test = new URL(req.url).searchParams.get("test");
     if (test === "delete") return Response.json(await removeTest());
+    const check = new URL(req.url).searchParams.get("check"); // read-only: what Google has for one job
+    if (check) { const r = await gcal("GET", "/" + eventId(check)); const e = await r.json();
+      return Response.json(r.ok ? { status: e.status, summary: e.summary, start: e.start, updated: e.updated, reminders: e.reminders } : { error: r.status }); }
     if (test !== null) return Response.json(await testReminder());
-    const result = await sync();
+    const result = await sql.begin((tx) => sync(tx));
     await sql`update public.gcal_config set last_run = now(), last_error = null where id = 1`;
     return Response.json(result);
   } catch (e) {

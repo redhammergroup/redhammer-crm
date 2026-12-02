@@ -1283,7 +1283,8 @@ function renderPartnerForm(jobs){
       lost:false, lostReason:"", lostAt:null, createdAt:now, updatedAt:now, lastContact:null, closedAt:null, appointmentAt:appt, submittedBy:who, alarmFor:null,
       notes:[{id:rid(), t:now, kind:"note", text:`Appointment booked by ${who}`+(v("#pl-notes")?"\n"+v("#pl-notes"):"")}], expenses:[], payments:[], docs:[]};
     const topic=S.me&&S.me.notify_topic;
-    if(topic && appt && await scheduleAlarm(topic, j)) j.alarmFor=appt;
+    const mid = topic && appt ? await scheduleAlarm(topic, j) : false;
+    if(mid){ j.alarmFor=appt; j.alarmMsg=typeof mid==="string"?mid:null; j.alarmTopic=topic; }
     const {error}=await sb.from("jobs").insert(row(j));
     if(error){ btn.disabled=false; btn.textContent="Book appointment"; msg.style.color="var(--red)"; msg.textContent="Didn't go through: "+error.message; return; }
     /* the "new lead" alert to Gabriel is sent by the database (lead-alerts.sql), so it can't be missed or sent twice */
@@ -2571,7 +2572,9 @@ async function pushAlert(topic, {title, message, at, priority=4, tags="bell"}){
   if(!topic) return false;
   const h={"Title":ascii(title), "Priority":String(priority), "Tags":tags, "Click":location.origin+location.pathname};
   if(at) h["At"]=String(Math.floor(at/1000));
-  try{ const r=await fetch(NTFY+encodeURIComponent(topic), {method:"POST", headers:h, body:message}); return r.ok; }catch(e){ return false; }
+  /* returns the alert's id (so a scheduled alarm can be cancelled later), or false if it didn't go through */
+  try{ const r=await fetch(NTFY+encodeURIComponent(topic), {method:"POST", headers:h, body:message}); if(!r.ok) return false;
+    const m=await r.json().catch(()=>({})); return m.id || true; }catch(e){ return false; }
 }
 const MAX_AHEAD = 71*3600e3; /* the push service holds scheduled alerts up to ~3 days */
 function alarmPlan(appt){
@@ -2589,7 +2592,9 @@ async function sweepAlarms(){
   try{
     for(const j of Object.values(S.jobs)){
       if(j.lost || !j.appointmentAt || j.alarmFor===j.appointmentAt || !alarmPlan(j.appointmentAt)) continue;
-      if(await scheduleAlarm(S.settings.notifyTopic, j)) await mutateJob(j.id, x=>{ x.alarmFor=x.appointmentAt; });
+      const topic=S.settings.notifyTopic, mid=await scheduleAlarm(topic, j);
+      /* alarmMsg/alarmTopic let the database cancel this alarm if the time changes or the job dies (alarm-cancel.sql) */
+      if(mid) await mutateJob(j.id, x=>{ x.alarmFor=j.appointmentAt; x.alarmMsg=typeof mid==="string"?mid:null; x.alarmTopic=topic; });
     }
   }finally{ sweeping=false; }
 }
