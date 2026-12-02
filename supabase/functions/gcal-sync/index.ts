@@ -12,6 +12,7 @@ import postgres from "npm:postgres@3.4.5";
 
 const TZ = "America/Chicago";
 const LENGTH_MIN = 60;                    // how long each appointment blocks on the calendar
+const REMIND_MIN = 60;                    // Google Calendar pop-up reminder before each appointment
 const BACKFILL_DAYS = 30;                 // first run: copy appointments from the last 30 days onward
 const MAX_CALLS = 150;                    // Google calls per run; anything left over goes next run
 const CRM_LINK = "https://redhammergroup.github.io/redhammer-crm/";
@@ -87,6 +88,7 @@ function eventFor(j: Job) {
     start: { dateTime: new Date(start).toISOString(), timeZone: TZ },
     end: { dateTime: new Date(start + LENGTH_MIN * 60_000).toISOString(), timeZone: TZ },
     status: "confirmed",
+    reminders: { useDefault: false, overrides: [{ method: "popup", minutes: REMIND_MIN }] },
     extendedProperties: { private: { rhJob: j.id } },
   };
 }
