@@ -1,0 +1,157 @@
+// Red Hammer CRM -> Google Calendar (one-way).
+// Every job with an appointment gets a matching event on your Google Calendar.
+// Moving, renaming or clearing the appointment (or marking the job dead) updates or removes the event.
+//
+// Runs when the database calls it (gcal-sync.sql: right after an appointment changes, plus every 10 minutes).
+// Secrets (Supabase > Edge Functions > Secrets):
+//   GOOGLE_SERVICE_ACCOUNT  the whole JSON key file of the Google service account
+//   GOOGLE_CALENDAR_ID      the calendar to write to (your Gmail address for your main calendar)
+// SUPABASE_DB_URL is provided by Supabase automatically.
+
+import postgres from "npm:postgres@3.4.5";
+
+const TZ = "America/Chicago";
+const LENGTH_MIN = 60;                    // how long each appointment blocks on the calendar
+const BACKFILL_DAYS = 30;                 // first run: copy appointments from the last 30 days onward
+const MAX_CALLS = 150;                    // Google calls per run; anything left over goes next run
+const CRM_LINK = "https://redhammergroup.github.io/redhammer-crm/";
+const BOARDS: Record<string, string> = { roofing: "Roofing", other: "Retail", granite: "Retail" };
+
+const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
+
+/* ---------- Google sign-in with the service account ---------- */
+let token: { value: string; exp: number } | null = null;
+
+const b64url = (b: ArrayBuffer | Uint8Array | string) => {
+  const bytes = typeof b === "string" ? new TextEncoder().encode(b) : new Uint8Array(b);
+  let s = ""; for (const x of bytes) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+
+async function googleToken(): Promise<string> {
+  if (token && token.exp > Date.now() + 60_000) return token.value;
+  const sa = JSON.parse(Deno.env.get("GOOGLE_SERVICE_ACCOUNT") || "{}");
+  if (!sa.client_email || !sa.private_key) throw new Error("GOOGLE_SERVICE_ACCOUNT secret is missing or not the JSON key file");
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" })) + "." + b64url(JSON.stringify({
+    iss: sa.client_email, scope: "https://www.googleapis.com/auth/calendar.events",
+    aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600,
+  }));
+  const pem = sa.private_key.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: unsigned + "." + b64url(sig) }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error("Google sign-in failed: " + (j.error_description || j.error || res.status));
+  token = { value: j.access_token, exp: Date.now() + j.expires_in * 1000 };
+  return token.value;
+}
+
+async function gcal(method: string, path: string, body?: unknown): Promise<Response> {
+  const cal = encodeURIComponent(Deno.env.get("GOOGLE_CALENDAR_ID") || "");
+  if (!cal) throw new Error("GOOGLE_CALENDAR_ID secret is missing");
+  return fetch(`https://www.googleapis.com/calendar/v3/calendars/${cal}/events${path}`, {
+    method,
+    headers: { authorization: "Bearer " + await googleToken(), "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+/* ---------- events ---------- */
+// Same job always maps to the same event id (hex of the job id), so a repeat run can never make a duplicate.
+const eventId = (jobId: string) => "rhcrm" + Array.from(new TextEncoder().encode(jobId), (b) => b.toString(16).padStart(2, "0")).join("");
+
+type Job = { id: string; trade: string; stage: string; lost: boolean; appt: string; name: string | null; address: string | null;
+  phone: string | null; email: string | null; source: string | null; source_other: string | null; submitted_by: string | null };
+
+function eventFor(j: Job) {
+  const start = Number(j.appt);
+  const src = j.source === "Other" ? (j.source_other || "").trim() || "Other" : j.source;
+  return {
+    summary: `${j.name?.trim() || "Customer"} – ${BOARDS[j.trade] || "Red Hammer"} appointment`,
+    location: j.address || undefined,
+    description: [
+      j.phone && `Phone: ${j.phone}`,
+      j.email && `Email: ${j.email}`,
+      `Board: ${BOARDS[j.trade] || j.trade} · ${j.stage}`,
+      src && `Lead source: ${src}`,
+      j.submitted_by && `Booked by: ${j.submitted_by}`,
+      "",
+      `Open the CRM: ${CRM_LINK}`,
+    ].filter((x) => x !== null && x !== undefined && x !== false).join("\n"),
+    start: { dateTime: new Date(start).toISOString(), timeZone: TZ },
+    end: { dateTime: new Date(start + LENGTH_MIN * 60_000).toISOString(), timeZone: TZ },
+    status: "confirmed",
+    extendedProperties: { private: { rhJob: j.id } },
+  };
+}
+
+async function putEvent(j: Job) {
+  const id = eventId(j.id), ev = eventFor(j);
+  let r = await gcal("PUT", "/" + id, ev);                       // update (also brings back a deleted one)
+  if (r.status === 404) r = await gcal("POST", "", { id, ...ev }); // first time: create it
+  if (!r.ok) throw new Error(`Google refused event for ${j.name || j.id}: ${r.status} ${(await r.text()).slice(0, 300)}`);
+}
+
+async function removeEvent(jobId: string) {
+  const r = await gcal("DELETE", "/" + eventId(jobId));
+  if (!r.ok && r.status !== 404 && r.status !== 410) throw new Error(`Google refused delete: ${r.status} ${(await r.text()).slice(0, 300)}`);
+}
+
+/* ---------- the sync ---------- */
+async function sync() {
+  const now = Date.now();
+  const jobs = await sql<Job[]>`
+    select id, trade, stage, lost, data->>'appointmentAt' as appt, data->>'name' as name, data->>'address' as address,
+           data->>'phone' as phone, data->>'email' as email, data->>'source' as source, data->>'sourceOther' as source_other,
+           data->>'submittedBy' as submitted_by
+    from public.jobs where data->>'appointmentAt' ~ '^[0-9]+$'`;
+  const synced = new Map((await sql`select job_id, synced_key, starts_at from public.gcal_events`).map((r) => [r.job_id, r]));
+
+  let calls = 0, put = 0, removed = 0;
+  const wanted = new Set<string>();
+  for (const j of jobs) {
+    if (j.lost) continue;
+    const row = synced.get(j.id);
+    if (!row && Number(j.appt) < now - BACKFILL_DAYS * 864e5) continue; // old appointment never synced: leave it out
+    wanted.add(j.id);
+    const key = JSON.stringify(eventFor(j));
+    if (row?.synced_key === key) continue;
+    if (calls++ >= MAX_CALLS) break;
+    await putEvent(j);
+    await sql`insert into public.gcal_events (job_id, synced_key, starts_at, updated_at) values (${j.id}, ${key}, ${Number(j.appt)}, now())
+              on conflict (job_id) do update set synced_key = excluded.synced_key, starts_at = excluded.starts_at, updated_at = now()`;
+    put++;
+  }
+  // appointment cleared, job dead or deleted: take upcoming events off the calendar (past ones stay as history)
+  for (const [jobId, row] of synced) {
+    if (wanted.has(jobId)) continue;
+    if (Number(row.starts_at) > now) {
+      if (calls++ >= MAX_CALLS) break;
+      await removeEvent(jobId);
+      removed++;
+    }
+    await sql`delete from public.gcal_events where job_id = ${jobId}`;
+  }
+  return { put, removed };
+}
+
+Deno.serve(async (req) => {
+  try {
+    const [cfg] = await sql`select secret from public.gcal_config where id = 1`;
+    if (!cfg || req.headers.get("x-sync-secret") !== cfg.secret) return new Response("no", { status: 401 });
+    const result = await sync();
+    await sql`update public.gcal_config set last_run = now(), last_error = null where id = 1`;
+    return Response.json(result);
+  } catch (e) {
+    const msg = String((e as Error)?.message || e);
+    console.error(msg);
+    await sql`update public.gcal_config set last_run = now(), last_error = ${msg} where id = 1`.catch(() => {});
+    return new Response(msg, { status: 500 });
+  }
+});
