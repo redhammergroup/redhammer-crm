@@ -143,9 +143,16 @@ async function sync() {
   return { put, removed };
 }
 
-// Test: one reusable event 10 minutes out whose pop-up reminder fires in about 5 minutes.
+// Test (?test=1): one reusable event 10 minutes out whose pop-up reminder fires in about 5 minutes.
+// Remove it with ?test=delete.
+const TEST_ID = "rhcrmtest0"; // real job events are "rhcrm" + hex, which never contains "t"
+async function removeTest() {
+  const r = await gcal("DELETE", "/" + TEST_ID);
+  if (!r.ok && r.status !== 404 && r.status !== 410) throw new Error(`Google refused delete: ${r.status} ${(await r.text()).slice(0, 300)}`);
+  return { test: "deleted" };
+}
 async function testReminder() {
-  const id = "rhcrmtest0", start = Date.now() + 10 * 60_000;
+  const id = TEST_ID, start = Date.now() + 10 * 60_000;
   const ev = {
     summary: "Red Hammer CRM test reminder", description: "Test from the CRM calendar sync. Safe to delete.",
     start: { dateTime: new Date(start).toISOString(), timeZone: TZ },
@@ -162,7 +169,9 @@ Deno.serve(async (req) => {
   try {
     const [cfg] = await sql`select secret from public.gcal_config where id = 1`;
     if (!cfg || req.headers.get("x-sync-secret") !== cfg.secret) return new Response("no", { status: 401 });
-    if (new URL(req.url).searchParams.has("test")) return Response.json(await testReminder());
+    const test = new URL(req.url).searchParams.get("test");
+    if (test === "delete") return Response.json(await removeTest());
+    if (test !== null) return Response.json(await testReminder());
     const result = await sync();
     await sql`update public.gcal_config set last_run = now(), last_error = null where id = 1`;
     return Response.json(result);
