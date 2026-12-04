@@ -186,6 +186,8 @@ main{padding:14px 16px calc(90px + env(safe-area-inset-bottom,0px))}
 .pill.built{background:var(--built);color:#fff;font-weight:700;letter-spacing:.02em}
 .card.builtc{box-shadow:inset 4px 0 0 var(--built),var(--shadow);border-color:var(--built)}
 .pill.signed{background:var(--good);color:#fff;font-weight:700;letter-spacing:.02em}
+.card.newc{background:color-mix(in srgb,var(--good) 14%,var(--surface));border:2px solid var(--good);box-shadow:inset 4px 0 0 var(--good),var(--shadow)}
+.card.newc .pill.new{background:var(--good);color:#fff;font-weight:700}
 .card.signedc{box-shadow:inset 4px 0 0 var(--good),var(--shadow);border-color:var(--good)}
 .dropzone{border:2px dashed var(--line);border-radius:var(--r);padding:22px 14px;display:grid;justify-items:center;gap:4px;text-align:center;background:var(--sunk)}
 .dropzone.over{border-color:var(--red);background:var(--red-tint)}
@@ -350,7 +352,7 @@ const NTFY = "https://ntfy.sh/";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 3 · YSM lead source and retail Roofing";
+const APP_VERSION = "Dec 3 · Appointment on new leads, new leads green for 24 hours";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -1358,17 +1360,18 @@ function renderLogin(){
 /* ----- board ----- */
 function cardHTML(j){
   const c = calc(j), lvl = ageLevel(j), attn = needsAttn(j);
+  const isNew = isOpen(j) && Date.now()-(j.createdAt||0) < 864e5; /* added in the last 24 hours: green card */
   const partner = partnerFor(j);
   const built=j.builtAt&&!j.lost, signed=j.signedAt&&!j.lost;
   const pc = j.trade==="roofing" && j.claimPath && !j.lost ? pathCls(j.claimPath).replace("path-","pc-") : "";
-  return `<button class="card ${pc||(built?"builtc":signed?"signedc":lvl?"attn"+lvl:"")}" draggable="true" data-act="open" data-id="${esc(j.id)}">
+  return `<button class="card ${pc||(built?"builtc":signed?"signedc":isNew?"newc":lvl?"attn"+lvl:"")}" draggable="true" data-act="open" data-id="${esc(j.id)}">
     ${built||signed||attn?`<span class="meta">${built?`<span class="pill built">🏠 Built</span>`:""}${signed?`<span class="pill signed">✓ Signed contingency</span>`:""}${attn?`<span class="pill attn">Needs attention</span>`:""}</span>`:""}
     <span class="nm">${esc(j.name||"No name")}</span>
     ${j.faceNote?`<span class="face">${esc(j.faceNote)}</span>`:""}
     ${j.address?`<span class="ad">${esc(j.address)}</span>`:""}
     <span class="meta">
       ${j.appointmentAt && j.appointmentAt>Date.now()-3*3600e3 ? `<span class="pill fresh">📅 ${esc(fdtLong(j.appointmentAt))}</span>`:""}
-      ${agePill(j)}
+      ${isNew?`<span class="pill new">New</span>`:agePill(j)}
       ${j.trade==="roofing"?pathPill(j.claimPath):""}
       ${j.trade==="other"&&j.jobType?`<span class="pill">${esc(j.jobType)}</span>`:""}
       ${partner?`<span class="pill partner">${esc(partner.name)}</span>`:j.source?`<span class="pill">${esc(srcLabel(j))}</span>`:""}
@@ -1929,6 +1932,8 @@ function quickAdd(){
       <div class="grid2"><div class="field"><label for="qa-phone">Phone</label><input class="input" id="qa-phone" type="tel" inputmode="tel"></div>
       <div class="field"><label for="qa-email">Email</label><input class="input" id="qa-email" type="email" inputmode="email" autocomplete="off"></div></div>
       <div class="field"><label for="qa-address">Address</label><input class="input" id="qa-address"></div>
+      <div class="field"><label for="qa-appt">Appointment (optional)</label><input class="input" id="qa-appt" type="datetime-local">
+        ${S.trade==="roofing"?`<p class="small muted" style="margin:4px 0 0">With a time set, the lead goes in the ${esc(stageLabel("roofing","Appointment"))} column.</p>`:""}</div>
       <div class="grid2">
         <div class="field"><label for="qa-source">Lead source</label><select class="input" id="qa-source"><option value="">Pick one</option>${sourceList().map(s=>`<option>${esc(s)}</option>`).join("")}</select>
           <input class="input" id="qa-other" placeholder="Type the source" hidden style="margin-top:6px"></div>
@@ -1936,21 +1941,23 @@ function quickAdd(){
       ${S.trade==="other"?`<div class="field"><label for="qa-type">Job type</label><select class="input" id="qa-type"><option value="">Pick one</option>${JOB_TYPES.map(t=>`<option>${esc(t)}</option>`).join("")}</select></div>`:""}
       <div class="field"><label for="qa-face">Face note (shows on the card)</label><input class="input" id="qa-face" maxlength="120" placeholder="e.g. Hail damage, wants metal"></div>
       <div class="field"><label for="qa-note">Note (optional)</label><textarea class="input" id="qa-note" style="min-height:60px"></textarea></div>
-      <div class="row"><button class="btn primary" type="submit">Add to Lead</button><button class="btn ghost" type="button" data-act="closeModal">Cancel</button></div>
+      <div class="row"><button class="btn primary" type="submit">Add lead</button><button class="btn ghost" type="button" data-act="closeModal">Cancel</button></div>
     </form>`, box=>{
     box.querySelector("#qa-source").addEventListener("change", e=>{ const o=box.querySelector("#qa-other"); o.hidden = e.target.value!=="Other"; if(!o.hidden) o.focus(); });
-    box.querySelector("#qa").addEventListener("submit", e=>{
+    box.querySelector("#qa").addEventListener("submit", async e=>{
       e.preventDefault();
       const name=box.querySelector("#qa-name").value.trim(); if(!name) return;
       const partnerId = "";
       const now=Date.now(), note=box.querySelector("#qa-note").value.trim();
-      const j={id:rid(), trade:S.trade, stage:"Lead", stagesV2:true, jobType:box.querySelector("#qa-type")?.value||"", faceNote:box.querySelector("#qa-face").value.trim(), name, phone:box.querySelector("#qa-phone").value.trim(), email:box.querySelector("#qa-email").value.trim(),
+      const apptIn=box.querySelector("#qa-appt").value, appt=apptIn ? new Date(apptIn).getTime() : null;
+      const j={id:rid(), trade:S.trade, stage: appt && S.trade==="roofing" ? "Appointment" : "Lead", appointmentAt:appt, alarmFor:null, stagesV2:true, jobType:box.querySelector("#qa-type")?.value||"", faceNote:box.querySelector("#qa-face").value.trim(), name, phone:box.querySelector("#qa-phone").value.trim(), email:box.querySelector("#qa-email").value.trim(),
         address:box.querySelector("#qa-address").value.trim(), source: box.querySelector("#qa-source").value, sourceOther: box.querySelector("#qa-source").value==="Other" ? box.querySelector("#qa-other").value.trim() : "",
         partnerId, splitPct:null, splitBasis:"", contract:null, carrier:"", claimNo:"", lost:false, lostReason:"", lostAt:null,
         createdAt:now, updatedAt:now, lastContact:null, closedAt:null, driveFolderId:null,
         ownerEmail: isSalesman() ? myEmail() : (S.mode==="owner" && S.pipeline && S.pipeline!=="__none" ? S.pipeline : ""),
         notes: note?[{id:rid(), t:now, kind:"note", text:note}]:[], expenses:[], payments:[], docs:[]};
-      createJob(j); closeModal(); toast("Lead added");
+      closeModal(); toast(appt ? "Lead added with appointment" : "Lead added");
+      await createJob(j); if(appt) setTimeout(sweepAlarms, 500); /* sets the 1-hour phone alarm */
     });
   });
 }
@@ -2598,7 +2605,7 @@ async function sweepAlarms(){
     }
   }finally{ sweeping=false; }
 }
-setInterval(()=>{ sweepAlarms(); sweepReminders(); }, 15*60e3);
+setInterval(()=>{ sweepAlarms(); sweepReminders(); if(S.view==="board" && !S.openJob && !$("#modal").innerHTML) render(); /* green "new" cards turn back after 24 hours */ }, 15*60e3);
 async function syncPartnerAccounts(){
   if(S.mode!=="owner") return;
   const rows=S.settings.partners.filter(p=>p.email).map(p=>({email:String(p.email).trim().toLowerCase(), partner_id:p.id, name:p.name, pct:n(p.pct), basis:p.basis||"profit", notify_topic:S.settings.partnerTopic||null, updated_at:new Date().toISOString()}));
