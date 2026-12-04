@@ -324,8 +324,8 @@ const STAGES = {
 };
 const CLOSED = {roofing:"Complete", granite:"Paid", other:"Complete"};
 const TRADES = [["roofing","Roofing"],["other","Retail"]]; /* "granite" board was folded into Retail; its stages stay in STAGES for old jobs */
-const JOB_TYPES = ["Granite","Countertops","Gutters","Paint","Siding","Fencing","Concrete","Other"];
-const SOURCES = ["Cold Call","Door Knock","Door Sign","Yard Sign","Referral","Tony","Angi","Google","Google Ad","Website","Craigslist","Other"];
+const JOB_TYPES = ["Roofing","Granite","Countertops","Gutters","Paint","Siding","Fencing","Concrete","Other"];
+const SOURCES = ["Cold Call","Door Knock","Door Sign","Yard Sign","Referral","Tony","YSM","Angi","Google","Google Ad","Website","Craigslist","Other"];
 const sourceList = () => [...SOURCES.slice(0,-1), ...S.settings.partners.map(p=>p.name).filter(nm=>nm && !SOURCES.some(x=>x.toLowerCase()===String(nm).toLowerCase())), "Other"];
 const srcLabel = j => j.source==="Other" ? (String(j.sourceOther||"").trim() || "Other") : (j.source || "Not set");
 const EXP_CATS = ["Materials","Sub labor","Labor","Permits","Equipment","Other"];
@@ -350,7 +350,7 @@ const NTFY = "https://ntfy.sh/";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Nov 19 · Tap a column name to rename it";
+const APP_VERSION = "Dec 3 · YSM lead source and retail Roofing";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
