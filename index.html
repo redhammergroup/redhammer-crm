@@ -188,6 +188,13 @@ main{padding:14px 16px calc(90px + env(safe-area-inset-bottom,0px))}
 .pill.signed{background:var(--good);color:#fff;font-weight:700;letter-spacing:.02em}
 .card.newc{background:color-mix(in srgb,var(--good) 14%,var(--surface));border:2px solid var(--good);box-shadow:inset 4px 0 0 var(--good),var(--shadow)}
 .card.newc .pill.new{background:var(--good);color:#fff;font-weight:700}
+/* highlight you pick on a lead: wins over every automatic color */
+.card.hi-green{background:color-mix(in srgb,var(--good) 18%,var(--surface));border:2px solid var(--good);box-shadow:inset 6px 0 0 var(--good),var(--shadow)}
+.card.hi-yellow{background:color-mix(in srgb,#E8B800 24%,var(--surface));border:2px solid #C99A00;box-shadow:inset 6px 0 0 #C99A00,var(--shadow)}
+.card.hi-red{background:color-mix(in srgb,var(--a60) 16%,var(--surface));border:2px solid var(--a60);box-shadow:inset 6px 0 0 var(--a60),var(--shadow)}
+.chip.hichip{display:inline-flex;align-items:center;gap:6px}
+.chip.hichip .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+.chip.hichip[aria-pressed="true"]{border-width:2px}
 .card.signedc{box-shadow:inset 4px 0 0 var(--good),var(--shadow);border-color:var(--good)}
 .dropzone{border:2px dashed var(--line);border-radius:var(--r);padding:22px 14px;display:grid;justify-items:center;gap:4px;text-align:center;background:var(--sunk)}
 .dropzone.over{border-color:var(--red);background:var(--red-tint)}
@@ -334,6 +341,7 @@ const EXP_CATS = ["Materials","Sub labor","Labor","Permits","Equipment","Other"]
 const PAY_METHODS = ["Check","Card","Cash","Insurance check","Other"];
 const LOST_REASONS = ["Went with someone else","Insurance denied","Stopped answering","Price","Not ready yet","Other"];
 const STALE_DAYS = 7;
+const HIGHLIGHTS = [["green","Green","var(--good)"],["yellow","Yellow","#C99A00"],["red","Red","var(--a60)"]];
 const PATHS = [["Reinspection","Reinspection","Reinspection"],["Appraisal","Appraisal","Appraisal"],["Public Adjuster","Public Adjuster","PA"]];
 const pathCls = p => "path-" + ((PATHS.find(x=>x[0]===p)||[])[2]||"");
 const pathPill = p => p ? `<span class="pill path ${pathCls(p)}">${esc(p)}</span>` : "";
@@ -352,7 +360,7 @@ const NTFY = "https://ntfy.sh/";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 3 · Appointment on new leads, new leads green for 24 hours";
+const APP_VERSION = "Dec 3 · Highlight leads green, yellow or red";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -1364,7 +1372,7 @@ function cardHTML(j){
   const partner = partnerFor(j);
   const built=j.builtAt&&!j.lost, signed=j.signedAt&&!j.lost;
   const pc = j.trade==="roofing" && j.claimPath && !j.lost ? pathCls(j.claimPath).replace("path-","pc-") : "";
-  return `<button class="card ${pc||(built?"builtc":signed?"signedc":isNew?"newc":lvl?"attn"+lvl:"")}" draggable="true" data-act="open" data-id="${esc(j.id)}">
+  return `<button class="card ${HIGHLIGHTS.some(x=>x[0]===j.highlight)?"hi-"+j.highlight:(pc||(built?"builtc":signed?"signedc":isNew?"newc":lvl?"attn"+lvl:""))}" draggable="true" data-act="open" data-id="${esc(j.id)}">
     ${built||signed||attn?`<span class="meta">${built?`<span class="pill built">🏠 Built</span>`:""}${signed?`<span class="pill signed">✓ Signed contingency</span>`:""}${attn?`<span class="pill attn">Needs attention</span>`:""}</span>`:""}
     <span class="nm">${esc(j.name||"No name")}</span>
     ${j.faceNote?`<span class="face">${esc(j.faceNote)}</span>`:""}
@@ -1730,6 +1738,10 @@ function jobInfo(j){
   ${can("expenses")&&!can("money")?`<button class="btn primary block" data-act="addExpense">+ Add expense / receipt photo</button>`:""}
   <div class="panel stack" style="gap:6px"><label class="label" for="f-faceNote">Face note · shows on the card</label>
     <input class="input" id="f-faceNote" data-field="faceNote" maxlength="120" value="${esc(j.faceNote||"")}" placeholder="e.g. Wants metal, wife decides, call after 5">
+  </div>
+  <div class="panel stack" style="gap:6px"><span class="label">Highlight · colors the card on the board</span>
+    <div class="chips" role="group" aria-label="Highlight color">${HIGHLIGHTS.map(([v,l,c])=>`<button class="chip hichip" data-act="setHi" data-v="${v}" aria-pressed="${j.highlight===v}" style="${j.highlight===v?`border-color:${c}`:""}"><span class="dot" style="background:${c}"></span>${l}</button>`).join("")}
+      ${j.highlight?`<button class="chip" data-act="setHi" data-v="">None</button>`:""}</div>
   </div>
   <div class="panel stack"><h3 class="sec">Stage</h3>
     <div class="stages" role="group" aria-label="Move to stage">${colOrder(j.trade).map(st=>`<button class="chip${st==="Payment Needed"?" paychip":""}" data-act="stage" data-v="${esc(st)}" aria-pressed="${j.stage===st}">${esc(stageLabel(j.trade,st))}</button>`).join("")}</div>
@@ -2272,6 +2284,7 @@ const ACT = {
     mutateJob(id, x=>{ x.stage=st; x.closedAt = st===CLOSED[x.trade] ? (x.closedAt||Date.now()) : null; if(st==="Built" && !x.builtAt) x.builtAt=Date.now(); x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"stage",text:"Moved to "+stageLabel(x.trade,st)}); }); if(st==="Denied" && !j.claimPath) pickPath(id);
   },
   setPath:b=>setPath(S.openJob, b.dataset.v),
+  setHi:b=>{ if(!can("edit")){ toast("You don't have access to change that"); return; } const v=b.dataset.v; mutateJob(S.openJob, x=>{ x.highlight = x.highlight===v ? "" : v; }); },
   convertBoard:b=>convertBoard(b.dataset.v),
   approveDel:b=>{ const j=S.jobs[b.dataset.id]; if(!j) return; const r=j.deleteRequest||{};
     confirmBox("Delete "+(j.name||"this lead")+" forever?", `${r.by||"An employee"} asked: ${r.reason||""}${r.note?". "+r.note:""}. This removes the job, notes, money and files for good.`, "Delete forever", ()=>{
