@@ -554,6 +554,7 @@ const PERMS = [
   ["own","Only sees their own leads (salesman pipeline). Delete requests come to you."]];
 const PRESETS = {Crew:{b_roofing:1,expenses:1,files:1}, Office:{b_roofing:1,b_other:1,addLeads:1,edit:1,money:1,expenses:1,payments:1,files:1,lost:1},
   Salesman:{b_roofing:1,b_other:1,addLeads:1,edit:1,money:1,expenses:1,payments:1,files:1,lost:1,profit:1,own:1},
+  Marketer:{b_roofing:1,b_other:1,addLeads:1,edit:1,files:1},
   Everything:Object.fromEntries(PERMS.filter(p=>p[0]!=="own").map(p=>[p[0],1]))};
 /* salesman pipelines: a job belongs to a salesman when job.ownerEmail is their login */
 const isSalesman = () => S.mode==="employee" && !!(S.me && S.me.perms && S.me.perms.own);
