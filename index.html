@@ -1906,7 +1906,7 @@ function loadEsts(jobId){
   ESTS[jobId]="loading";
   Promise.all([
     sb.from("estimates").select("id,name,est_num,total,status,updated_at").eq("job_id",jobId).order("updated_at",{ascending:false}),
-    sb.from("estimate_links").select("token,estimate_id,title,views,last_viewed_at,disabled").eq("job_id",jobId).order("updated_at",{ascending:false})
+    sb.from("estimate_links").select("token,estimate_id,title,views,last_viewed_at,disabled,file_path").eq("job_id",jobId).order("updated_at",{ascending:false})
   ]).then(([e,l])=>{ ESTS[jobId]={list:e.data||[], links:l.data||[], err:(e.error||l.error||{}).message||""}; renderSoon(); },
     ()=>{ ESTS[jobId]={list:[], links:[], err:"No signal"}; renderSoon(); });
 }
@@ -1939,6 +1939,28 @@ window.addEventListener("popstate", ()=>{
   try{ fr.contentWindow.postMessage({type:"rh-est-close-request"}, location.origin); }catch(e){}
   clearTimeout(estCloseTimer); estCloseTimer=setTimeout(()=>closeEstimator(true), 4000);
 });
+/* customer-facing names for the estimator's documents */
+const DOC_TITLE = {inspection:"Inspection & Proposal", detailed:"Proposal", summary:"Estimate", insurance:"Insurance Estimate", xactimate:"Insurance Estimate", contract_cash:"Contract", contract_ins:"Contract", invoice:"Invoice"};
+async function shareEstLink(token, title){
+  const url=EST_VIEW+token, j=S.jobs[S.openJob]||{}, first=String(j.name||"").trim().split(/s+/)[0];
+  title=title||"estimate";
+  const text=`${first?"Hi "+first+", h":"H"}ere is your ${title} from Red Hammer Construction Group. You can view it and download a copy here:`;
+  if(navigator.share){ try{ await navigator.share({title, text, url}); return; }catch(e){ if(e && e.name==="AbortError") return; } }
+  try{ await navigator.clipboard.writeText(url); toast("Link copied. Paste it in a text or email."); }catch(e){ toast(url); }
+}
+/* the customer link for one PDF in Documents: the one it already has, or a new one */
+async function linkForDoc(j, d){
+  const {data:found, error}=await sb.from("estimate_links").select("token,title").eq("file_path", d.assetId).eq("disabled", false).limit(1);
+  if(error) throw error;
+  if(found && found[0]) return found[0];
+  const title=DOC_TITLE[d.kind] || (d.category && d.category!=="Estimate" ? d.category : "Estimate") ;
+  const row={job_id:j.id, estimate_id:d.estimateId||null, kind:d.kind||null, title, customer_name:j.name||"", file_path:d.assetId};
+  const {data:ins, error:e2}=await sb.from("estimate_links").insert(row).select("token,title").single();
+  if(e2) throw e2;
+  delete ESTS[j.id]; renderSoon();
+  mutateJob(j.id, x=>{ x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Customer link made for ${d.name}`}); });
+  return ins;
+}
 function jobEstimates(j){
   if(!(can("edit")||can("money"))) return "";
   const st=ESTS[j.id]; if(st===undefined) loadEsts(j.id);
@@ -1955,6 +1977,7 @@ function jobEstimates(j){
         <div class="t">${esc(e.name||e.est_num||"Estimate")}${e.status==="sent"?` <span class="tag">Sent</span>`:""}</div>
         <div class="s">${[e.est_num, can("money")&&e.total!=null?money(n(e.total),1):"", "saved "+fdate(e.updated_at)].filter(Boolean).map(esc).join(" · ")}</div>
         ${st.links.filter(l=>l.estimate_id===e.id).map(linkRow).join("")}
+        ${st.links.some(l=>l.estimate_id===e.id && !l.disabled)?"":`<div class="row" style="margin-top:6px;gap:6px"><button class="btn small primary" data-act="estSend" data-v="${esc(e.id)}">Send to customer</button></div>`}
         <div class="row" style="margin-top:6px;gap:6px"><button class="btn small" data-act="estOpen" data-v="${esc(e.id)}">Open</button>${can("money")&&n(e.total)?`<button class="btn small ghost" data-act="estContract" data-v="${esc(e.id)}">Use as contract price</button>`:""}</div>
       </div></div>`).join("")}</div>`}
   </div>`;
@@ -1973,7 +1996,9 @@ function jobFiles(j){
     ${docs.length?`<div class="list">${docs.map(d=>`<div class="li">
       ${d.assetId && d.type!=="application/pdf"?`<img class="thumb" src="${urlFor(d.assetId)||PIXEL}" alt="">`:`<div class="thumb">${d.type==="application/pdf"?"PDF":"FILE"}</div>`}
       <div class="grow"><div class="t">${esc(d.name)}${d.category?` <span class="tag">${esc(d.category)}</span>`:""}</div><div class="s">${fdate(d.t)}</div>
-      <div class="row" style="margin-top:6px;gap:6px">${d.assetId?`<a class="btn small" href="${urlFor(d.assetId)||"#"}" target="_blank" rel="noopener">Open</a><button class="btn small" data-act="sendDoc" data-item="${esc(d.id)}">Send / save</button>`:""}${driveTag({...d,_list:"docs"})}</div></div>
+      <div class="row" style="margin-top:6px;gap:6px">${d.assetId?`<a class="btn small" href="${urlFor(d.assetId)||"#"}" target="_blank" rel="noopener">Open</a><button class="btn small" data-act="sendDoc" data-item="${esc(d.id)}">Send PDF</button>${d.type==="application/pdf"&&(can("edit")||can("money"))?`<button class="btn small primary" data-act="docLink" data-item="${esc(d.id)}">Send link</button>`:""}`:""}${driveTag({...d,_list:"docs"})}</div>
+      ${(()=>{ const st=ESTS[j.id], l=st&&st!=="loading"&&d.assetId&&(st.links||[]).find(x=>x.file_path===d.assetId&&!x.disabled);
+        return l?`<div class="s" style="margin-top:4px">Customer link: ${l.views?`opened ${l.views} time${l.views>1?"s":""}, last ${esc(fdtLong(Date.parse(l.last_viewed_at)))}`:"not opened yet"} <button class="btn small ghost" data-act="estLinkOff" data-v="${esc(l.token)}" style="margin-left:4px">Turn off link</button></div>`:""; })()}</div>
       ${S.isOwner?`<button class="btn small ghost danger" data-act="delItem" data-list="docs" data-item="${esc(d.id)}" aria-label="Delete document">✕</button>`:""}
     </div>`).join("")}</div>`:""}
   </div>
@@ -2372,10 +2397,13 @@ const ACT = {
   makeReceipt:()=>makeReceipt(),
   sendDoc:async b=>{ const j=S.jobs[S.openJob], d=(j.docs||[]).find(x=>x.id===b.dataset.item); if(!d||!d.assetId) return;
     try{ const blob=await fileBlob(d.assetId); await shareOrSave(blob, d.name, d.name); }catch(e){ toast("Couldn't load it. Check your signal."); } },
-  estLink:async b=>{ const url=EST_VIEW+b.dataset.v, title=b.dataset.t||"estimate", j=S.jobs[S.openJob]||{}, first=String(j.name||"").trim().split(/\s+/)[0];
-    const text=`${first?"Hi "+first+", h":"H"}ere is your ${title} from Red Hammer Construction Group. You can view it and download a copy here:`;
-    if(navigator.share){ try{ await navigator.share({title, text, url}); return; }catch(e){ if(e && e.name==="AbortError") return; } }
-    try{ await navigator.clipboard.writeText(url); toast("Link copied"); }catch(e){ toast(url); } },
+  estLink:b=>shareEstLink(b.dataset.v, b.dataset.t),
+  docLink:async b=>{ const j=S.jobs[S.openJob], d=j&&(j.docs||[]).find(x=>x.id===b.dataset.item); if(!d||!d.assetId) return;
+    b.disabled=true;
+    try{ const l=await linkForDoc(j,d); await shareEstLink(l.token, l.title); }
+    catch(e){ toast("Couldn't make the link: "+(e && e.message || e)); }
+    finally{ b.disabled=false; } },
+  estSend:b=>openEstimator({est:b.dataset.v, send:"1"}),
   estNew:()=>openEstimator({job:S.openJob, new:"1"}),
   estOpen:b=>openEstimator({est:b.dataset.v}),
   estLinkOff:async b=>{ const {error}=await sb.from("estimate_links").update({disabled:true}).eq("token", b.dataset.v);
