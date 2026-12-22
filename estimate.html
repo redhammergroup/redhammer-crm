@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Your Estimate · Red Hammer</title>
+<meta name="theme-color" content="#2A2A28">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+/* Customer-facing page for one sent estimate PDF (link from the estimator). Shows only that file. */
+:root{
+  --bg:#F5F1EA; --surface:#FFFDF9; --line:#DCD4C6; --ink:#2A2A28; --muted:#6B675F;
+  --red:#A8201E; --red-deep:#8C1D1D; --gold:#C8A24A; --bar:#2A2A28; --bar-ink:#F5F1EA; --bar-muted:#B9B2A5;
+  --shadow:0 1px 2px rgba(42,42,40,.08),0 4px 16px rgba(42,42,40,.08);
+  --f-display:"Barlow Condensed","Arial Narrow",sans-serif;
+  --f-body:"Barlow","Segoe UI",Calibri,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#1B1B19; --surface:#252523; --line:#3A3935; --ink:#EEE9DF; --muted:#A49E93;
+  --red:#D4463E; --red-deep:#B8322B; --bar:#111110; --shadow:0 1px 2px rgba(0,0,0,.4); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#1B1B19; --surface:#252523; --line:#3A3935; --ink:#EEE9DF; --muted:#A49E93;
+  --red:#D4463E; --red-deep:#B8322B; --bar:#111110; --shadow:0 1px 2px rgba(0,0,0,.4); color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:16px;line-height:1.45;min-height:100vh}
+header{background:var(--bar);color:var(--bar-ink);padding:calc(14px + env(safe-area-inset-top,0px)) 16px 14px;border-bottom:3px solid var(--red)}
+.brand{display:flex;align-items:center;gap:10px;max-width:900px;margin:0 auto}
+.brand img{width:36px;height:36px;border-radius:8px}
+.brand b{font-family:var(--f-display);font-size:1.25rem;letter-spacing:.04em;text-transform:uppercase;line-height:1}
+.brand small{display:block;color:var(--gold);font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;margin-top:3px}
+main{max-width:900px;margin:0 auto;padding:20px 16px calc(40px + env(safe-area-inset-bottom,0px))}
+.intro{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:18px}
+.intro h1{font-family:var(--f-display);font-weight:700;font-size:clamp(1.6rem,6vw,2.2rem);line-height:1.05;margin:0 0 4px;text-wrap:balance}
+.intro p{margin:0;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 20px;border:0;border-radius:10px;
+  background:var(--red);color:#fff;font:600 1rem var(--f-body);text-decoration:none;cursor:pointer;box-shadow:var(--shadow)}
+.btn:hover{background:var(--red-deep)}
+.btn:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.btn svg{width:20px;height:20px}
+.pages{display:flex;flex-direction:column;gap:14px}
+.page{background:#fff;border-radius:6px;box-shadow:var(--shadow);overflow:hidden;display:block;width:100%}
+.page canvas{display:block;width:100%;height:auto}
+.note{color:var(--muted);font-size:.88rem;text-align:center;margin:18px 0 0}
+.msg{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:28px 20px;text-align:center;box-shadow:var(--shadow)}
+.msg h1{font-family:var(--f-display);font-size:1.6rem;margin:0 0 6px}
+.msg p{margin:0;color:var(--muted)}
+.spin{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--red);border-radius:50%;margin:0 auto 12px;animation:s 0.9s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="brand"><img src="icon-192.png" alt=""><div><b>Red Hammer</b><small>Construction Group</small></div></div></header>
+<main>
+  <div id="loading" class="msg"><div class="spin"></div><p>Loading your document…</p></div>
+  <div id="error" class="msg" hidden><h1 id="err-title"></h1><p id="err-text"></p></div>
+  <section id="doc" hidden>
+    <div class="intro">
+      <div><h1 id="title"></h1><p id="sub"></p></div>
+      <a id="dl" class="btn" href="#" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16"/></svg>
+        Download PDF</a>
+    </div>
+    <div id="pages" class="pages" aria-label="Document pages"></div>
+    <p class="note">Pinch to zoom on a phone. Questions? Call or text your Red Hammer rep.</p>
+  </section>
+</main>
+<script>
+(function(){
+  const FN = 'https://muffdeytxkeinsvjikar.supabase.co/functions/v1/estimate-view';
+  const KEY = 'sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG';
+  const $ = id => document.getElementById(id);
+  const token = new URLSearchParams(location.search).get('t') || '';
+  let loadedAt = Date.now();
+
+  function fail(title, text){
+    $('loading').hidden = true; $('doc').hidden = true;
+    $('err-title').textContent = title; $('err-text').textContent = text; $('error').hidden = false;
+  }
+  async function info(){
+    const r = await fetch(FN + '?t=' + encodeURIComponent(token), {headers:{apikey:KEY}});
+    const body = await r.json().catch(() => ({}));
+    if(!r.ok) throw Object.assign(new Error(body.error || 'server'), {code: body.error || 'server'});
+    return body;
+  }
+
+  async function render(url){
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const pdf = await pdfjsLib.getDocument({url}).promise;
+    const box = $('pages');
+    // Draw at up to 2.5x the on-screen width so text and photos stay sharp when zoomed in
+    const cssW = Math.min(box.clientWidth || 800, 900);
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+    for(let n = 1; n <= pdf.numPages; n++){
+      const page = await pdf.getPage(n);
+      const base = page.getViewport({scale:1});
+      const vp = page.getViewport({scale: cssW / base.width * dpr});
+      const wrap = document.createElement('div'); wrap.className = 'page';
+      const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      c.setAttribute('role','img'); c.setAttribute('aria-label','Page ' + n + ' of ' + pdf.numPages);
+      wrap.appendChild(c); box.appendChild(wrap);
+      await page.render({canvasContext: c.getContext('2d'), viewport: vp}).promise;
+    }
+  }
+
+  $('dl').addEventListener('click', async e => {
+    // The download link only works for an hour; get a fresh one if the page has been open longer
+    if(Date.now() - loadedAt < 50 * 60000) return;
+    e.preventDefault();
+    try { const d = await info(); loadedAt = Date.now(); $('dl').href = d.download; location.href = d.download; }
+    catch(err){ fail('Link expired', 'Please reload this page to download your document.'); }
+  });
+
+  (async function(){
+    if(!token){ fail('Link not found', 'This link is incomplete. Please use the full link we sent you.'); return; }
+    let d;
+    try { d = await info(); }
+    catch(err){
+      if(err.code === 'disabled') fail('This document was replaced', 'Red Hammer has turned off this link, usually because an updated version was sent. Please check for a newer link or contact your rep.');
+      else if(err.code === 'missing') fail('Link not found', 'We couldn’t find this document. Please check the link or contact your rep.');
+      else fail('Something went wrong', 'Please try again in a minute.');
+      return;
+    }
+    document.title = d.title + ' · Red Hammer';
+    $('title').textContent = d.title;
+    const upd = d.updated_at ? new Date(d.updated_at).toLocaleDateString('en-US', {month:'long', day:'numeric', year:'numeric'}) : '';
+    $('sub').textContent = [d.customer ? 'Prepared for ' + d.customer : '', upd ? 'Updated ' + upd : ''].filter(Boolean).join(' · ');
+    $('dl').href = d.download; $('dl').setAttribute('download', d.file_name || 'Estimate.pdf');
+    $('loading').hidden = true; $('doc').hidden = false;
+    try { await render(d.url); }
+    catch(err){
+      // Couldn't draw the pages here (old browser): the download still works
+      $('pages').innerHTML = '<div class="msg"><p>Your document is ready. Tap <b>Download PDF</b> to open it.</p></div>';
+    }
+  })();
+})();
+</script>
+</body>
+</html>

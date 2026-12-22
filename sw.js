@@ -1,6 +1,6 @@
 /* Red Hammer CRM offline support: keeps a copy of the app on the device so it opens with no signal.
    Live data (Supabase) and alerts (ntfy) always go to the network and are never cached here. */
-const CACHE = "rh-app-v2";
+const CACHE = "rh-app-v3";
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
@@ -18,6 +18,8 @@ self.addEventListener("fetch", e => {
   if (u.origin === location.origin && u.searchParams.has("check")) return; /* update check must see the real file */
 
   /* the app page: newest from the network, saved copy if there's no signal (or it takes over 4 seconds) */
+  /* other pages on the site (the customer estimate page) go straight to the network */
+  if (u.origin === location.origin && r.mode === "navigate" && !/\/(index\.html)?$/.test(u.pathname)) return;
   if (r.mode === "navigate" || (u.origin === location.origin && /\/(index\.html)?$/.test(u.pathname))) {
     /* no-cache: always ask GitHub for the newest page (it otherwise lets browsers reuse a copy for 10 minutes) */
     const net = fetch(r.url, {cache: "no-cache", credentials: "same-origin"}).then(res => { if (res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put("./index.html", cp)); } return res; });
