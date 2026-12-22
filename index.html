@@ -256,6 +256,9 @@ textarea.input{min-height:80px;resize:vertical}
 .emptybox b{display:block;color:var(--ink);font-size:17px;margin-bottom:4px}
 
 /* job sheet */
+.estframe{position:fixed;inset:0;z-index:90;background:var(--bar);padding-top:env(safe-area-inset-top,0px)}
+.estframe iframe{display:block;width:100%;height:100%;border:0;background:var(--bg)}
+body.est-open{overflow:hidden}
 .sheet{position:fixed;inset:0;z-index:40;background:var(--bg);overflow-y:auto;padding-top:env(safe-area-inset-top,0px)}
 .sheethead{position:sticky;top:0;z-index:2;background:var(--bar);color:var(--bar-ink);padding:8px 8px 0}
 .sheethead .rowtop{display:flex;align-items:center;gap:6px}
@@ -1735,6 +1738,7 @@ function jobInfo(j){
     : `<div class="banner"><b>Delete requested.</b> Waiting for approval. <button class="btn small" data-act="denyDel" data-id="${esc(j.id)}" style="margin-left:8px">Cancel request</button></div>`):""}
   ${j.lost?`<div class="banner"><b>Lost:</b> ${esc(j.lostReason||"")} (${fdate(j.lostAt)}) <button class="btn small" data-act="reopen" data-id="${esc(j.id)}" style="margin-left:8px">Reopen</button></div>`:""}
   ${can("expenses")&&!can("money")?`<button class="btn primary block" data-act="addExpense">+ Add expense / receipt photo</button>`:""}
+  ${can("edit")||can("money")?`<button class="btn primary block" data-act="estNew">📝 Create estimate</button>`:""}
   <div class="panel stack" style="gap:6px"><label class="label" for="f-faceNote">Face note · shows on the card</label>
     <input class="input" id="f-faceNote" data-field="faceNote" maxlength="120" value="${esc(j.faceNote||"")}" placeholder="e.g. Wants metal, wife decides, call after 5">
   </div>
@@ -1894,7 +1898,7 @@ function jobSubs(j){
   <p class="small muted" style="margin:0">The agreed price is for your records. It only counts against profit when you log the payment as an expense.</p>`;
 }
 /* ---------- estimates: made in the estimator app (same database), listed on the job's Files tab ---------- */
-const ESTIMATOR = "https://redhammergroup.github.io/redhammer-estimator/";
+const ESTIMATOR = location.origin + "/redhammer-estimator/"; /* same site, so it shares the CRM login */
 const EST_VIEW = "https://redhammergroup.github.io/redhammer-crm/estimate.html?t=";
 const ESTS = {}; /* jobId -> "loading" | {list, links, err}; cleared when an estimate or link changes */
 function loadEsts(jobId){
@@ -1906,6 +1910,35 @@ function loadEsts(jobId){
   ]).then(([e,l])=>{ ESTS[jobId]={list:e.data||[], links:l.data||[], err:(e.error||l.error||{}).message||""}; renderSoon(); },
     ()=>{ ESTS[jobId]={list:[], links:[], err:"No signal"}; renderSoon(); });
 }
+/* The estimator opens full-screen over the job, in a frame (same site and login). It fills in the
+   customer from the card, saves as you go, and its Back to job button saves and sends {type:"rh-est-back"}.
+   The phone's back button asks it to do the same ({type:"rh-est-close-request"}). */
+let estCloseTimer=null;
+function openEstimator(params){
+  const jobId=S.openJob; if(!jobId) return;
+  if(S.offline){ toast("No signal. The estimator needs a connection."); return; }
+  if(document.getElementById("estFrame")) return;
+  const box=document.createElement("div"); box.id="estFrame"; box.className="estframe";
+  box.innerHTML=`<iframe title="Estimator" src="${ESTIMATOR}?${new URLSearchParams({...params, embed:"1"})}" allow="clipboard-write; web-share"></iframe>`;
+  document.body.appendChild(box); document.body.classList.add("est-open");
+  S.estJob=jobId;
+  history.pushState({est:1}, "");
+}
+function closeEstimator(fromHistory){
+  clearTimeout(estCloseTimer);
+  const box=document.getElementById("estFrame"); if(!box) return;
+  box.remove(); document.body.classList.remove("est-open");
+  if(S.estJob) delete ESTS[S.estJob];
+  if(!fromHistory && history.state && history.state.est) history.back();
+  renderSoon();
+}
+window.addEventListener("message", e=>{ if(e.origin===location.origin && e.data && e.data.type==="rh-est-back") closeEstimator(false); });
+window.addEventListener("popstate", ()=>{
+  const fr=document.querySelector("#estFrame iframe"); if(!fr) return;
+  /* let it save first; close anyway if it doesn't answer */
+  try{ fr.contentWindow.postMessage({type:"rh-est-close-request"}, location.origin); }catch(e){}
+  clearTimeout(estCloseTimer); estCloseTimer=setTimeout(()=>closeEstimator(true), 4000);
+});
 function jobEstimates(j){
   if(!(can("edit")||can("money"))) return "";
   const st=ESTS[j.id]; if(st===undefined) loadEsts(j.id);
@@ -1914,7 +1947,7 @@ function jobEstimates(j){
     ${l.disabled?"":`<div class="row" style="margin-top:4px;gap:6px"><button class="btn small" data-act="estLink" data-v="${esc(l.token)}" data-t="${esc(l.title||"")}">Send link</button><button class="btn small ghost" data-act="estLinkOff" data-v="${esc(l.token)}">Turn off link</button></div>`}`;
   return `<div class="panel stack">
     <h3 class="sec">Estimates</h3>
-    <a class="btn primary block" href="${ESTIMATOR}?job=${encodeURIComponent(j.id)}&new=1" target="_blank" rel="noopener">+ New estimate</a>
+    <button class="btn primary block" data-act="estNew">+ Create estimate</button>
     ${!ready?`<p class="small muted" style="margin:0">Loading…</p>`
       :st.err?`<p class="small muted" style="margin:0">Couldn't load estimates: ${esc(st.err)}</p>`
       :!st.list.length?`<p class="small muted" style="margin:0">None yet. Estimates made for this job save here by themselves.</p>`
@@ -1922,7 +1955,7 @@ function jobEstimates(j){
         <div class="t">${esc(e.name||e.est_num||"Estimate")}${e.status==="sent"?` <span class="tag">Sent</span>`:""}</div>
         <div class="s">${[e.est_num, can("money")&&e.total!=null?money(n(e.total),1):"", "saved "+fdate(e.updated_at)].filter(Boolean).map(esc).join(" · ")}</div>
         ${st.links.filter(l=>l.estimate_id===e.id).map(linkRow).join("")}
-        <div class="row" style="margin-top:6px;gap:6px"><a class="btn small" href="${ESTIMATOR}?est=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">Open</a>${can("money")&&n(e.total)?`<button class="btn small ghost" data-act="estContract" data-v="${esc(e.id)}">Use as contract price</button>`:""}</div>
+        <div class="row" style="margin-top:6px;gap:6px"><button class="btn small" data-act="estOpen" data-v="${esc(e.id)}">Open</button>${can("money")&&n(e.total)?`<button class="btn small ghost" data-act="estContract" data-v="${esc(e.id)}">Use as contract price</button>`:""}</div>
       </div></div>`).join("")}</div>`}
   </div>`;
 }
@@ -2343,6 +2376,8 @@ const ACT = {
     const text=`${first?"Hi "+first+", h":"H"}ere is your ${title} from Red Hammer Construction Group. You can view it and download a copy here:`;
     if(navigator.share){ try{ await navigator.share({title, text, url}); return; }catch(e){ if(e && e.name==="AbortError") return; } }
     try{ await navigator.clipboard.writeText(url); toast("Link copied"); }catch(e){ toast(url); } },
+  estNew:()=>openEstimator({job:S.openJob, new:"1"}),
+  estOpen:b=>openEstimator({est:b.dataset.v}),
   estLinkOff:async b=>{ const {error}=await sb.from("estimate_links").update({disabled:true}).eq("token", b.dataset.v);
     if(error){ toast("Couldn't turn it off: "+error.message); return; }
     delete ESTS[S.openJob]; renderSoon(); toast("Link turned off. Send it again from the estimator for a new one."); },
