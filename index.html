@@ -1692,7 +1692,6 @@ function settingsView(){
     </div>
     <div class="panel stack"><h3 class="sec">Coming next</h3>
       <div class="list small">
-        <div class="li"><div class="grow"><div class="t">Estimator</div><div class="s">Create estimates from a job, prefilled from the card</div></div></div>
         <div class="li"><div class="grow"><div class="t">Google Drive copies</div><div class="s">Automatic backup of files to your Drive</div></div></div>
       </div>
     </div>
@@ -1894,9 +1893,42 @@ function jobSubs(j){
   </div>
   <p class="small muted" style="margin:0">The agreed price is for your records. It only counts against profit when you log the payment as an expense.</p>`;
 }
+/* ---------- estimates: made in the estimator app (same database), listed on the job's Files tab ---------- */
+const ESTIMATOR = "https://redhammergroup.github.io/redhammer-estimator/";
+const EST_VIEW = "https://redhammergroup.github.io/redhammer-crm/estimate.html?t=";
+const ESTS = {}; /* jobId -> "loading" | {list, links, err}; cleared when an estimate or link changes */
+function loadEsts(jobId){
+  if(ESTS[jobId]==="loading") return;
+  ESTS[jobId]="loading";
+  Promise.all([
+    sb.from("estimates").select("id,name,est_num,total,status,updated_at").eq("job_id",jobId).order("updated_at",{ascending:false}),
+    sb.from("estimate_links").select("token,estimate_id,title,views,last_viewed_at,disabled").eq("job_id",jobId).order("updated_at",{ascending:false})
+  ]).then(([e,l])=>{ ESTS[jobId]={list:e.data||[], links:l.data||[], err:(e.error||l.error||{}).message||""}; renderSoon(); },
+    ()=>{ ESTS[jobId]={list:[], links:[], err:"No signal"}; renderSoon(); });
+}
+function jobEstimates(j){
+  if(!(can("edit")||can("money"))) return "";
+  const st=ESTS[j.id]; if(st===undefined) loadEsts(j.id);
+  const ready=st && st!=="loading";
+  const linkRow=l=>`<div class="s" style="margin-top:4px">Link · ${esc(l.title||"Estimate")}: ${l.disabled?"turned off":l.views?`opened ${l.views} time${l.views>1?"s":""}, last ${esc(fdtLong(Date.parse(l.last_viewed_at)))}`:"not opened yet"}</div>
+    ${l.disabled?"":`<div class="row" style="margin-top:4px;gap:6px"><button class="btn small" data-act="estLink" data-v="${esc(l.token)}" data-t="${esc(l.title||"")}">Send link</button><button class="btn small ghost" data-act="estLinkOff" data-v="${esc(l.token)}">Turn off link</button></div>`}`;
+  return `<div class="panel stack">
+    <h3 class="sec">Estimates</h3>
+    <a class="btn primary block" href="${ESTIMATOR}?job=${encodeURIComponent(j.id)}&new=1" target="_blank" rel="noopener">+ New estimate</a>
+    ${!ready?`<p class="small muted" style="margin:0">Loading…</p>`
+      :st.err?`<p class="small muted" style="margin:0">Couldn't load estimates: ${esc(st.err)}</p>`
+      :!st.list.length?`<p class="small muted" style="margin:0">None yet. Estimates made for this job save here by themselves.</p>`
+      :`<div class="list">${st.list.map(e=>`<div class="li"><div class="grow">
+        <div class="t">${esc(e.name||e.est_num||"Estimate")}${e.status==="sent"?` <span class="tag">Sent</span>`:""}</div>
+        <div class="s">${[e.est_num, can("money")&&e.total!=null?money(n(e.total),1):"", "saved "+fdate(e.updated_at)].filter(Boolean).map(esc).join(" · ")}</div>
+        ${st.links.filter(l=>l.estimate_id===e.id).map(linkRow).join("")}
+        <div class="row" style="margin-top:6px;gap:6px"><a class="btn small" href="${ESTIMATOR}?est=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">Open</a>${can("money")&&n(e.total)?`<button class="btn small ghost" data-act="estContract" data-v="${esc(e.id)}">Use as contract price</button>`:""}</div>
+      </div></div>`).join("")}</div>`}
+  </div>`;
+}
 function jobFiles(j){
   const docs=[...(j.docs||[])].sort((a,b)=>b.t-a.t);
-  return `<div class="panel stack">
+  return `${jobEstimates(j)}<div class="panel stack">
     <h3 class="sec">Documents</h3>
     <p class="small muted" style="margin:0">Contracts, insurance scopes, photos. Photos and PDFs work best.</p>
     ${can("files")?`<button class="btn primary block" data-act="scanContract">📷 Scan contract to PDF</button>
@@ -2307,9 +2339,15 @@ const ACT = {
   makeReceipt:()=>makeReceipt(),
   sendDoc:async b=>{ const j=S.jobs[S.openJob], d=(j.docs||[]).find(x=>x.id===b.dataset.item); if(!d||!d.assetId) return;
     try{ const blob=await fileBlob(d.assetId); await shareOrSave(blob, d.name, d.name); }catch(e){ toast("Couldn't load it. Check your signal."); } },
-  estToContract:b=>{ const id=S.openJob, did=b.dataset.item, inp=document.getElementById("et-"+did); const v=inp?n(inp.value):0;
-    if(!v){ toast("Type the estimate total first"); inp&&inp.focus(); return; }
-    mutateJob(id, x=>{ const d=(x.docs||[]).find(y=>y.id===did); if(d) d.total=v; x.contract=v; x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Contract price set to ${money(v,1)} from estimate ${d?d.name:""}`}); });
+  estLink:async b=>{ const url=EST_VIEW+b.dataset.v, title=b.dataset.t||"estimate", j=S.jobs[S.openJob]||{}, first=String(j.name||"").trim().split(/\s+/)[0];
+    const text=`${first?"Hi "+first+", h":"H"}ere is your ${title} from Red Hammer Construction Group. You can view it and download a copy here:`;
+    if(navigator.share){ try{ await navigator.share({title, text, url}); return; }catch(e){ if(e && e.name==="AbortError") return; } }
+    try{ await navigator.clipboard.writeText(url); toast("Link copied"); }catch(e){ toast(url); } },
+  estLinkOff:async b=>{ const {error}=await sb.from("estimate_links").update({disabled:true}).eq("token", b.dataset.v);
+    if(error){ toast("Couldn't turn it off: "+error.message); return; }
+    delete ESTS[S.openJob]; renderSoon(); toast("Link turned off. Send it again from the estimator for a new one."); },
+  estContract:b=>{ const id=S.openJob, st=ESTS[id], e=st && st.list && st.list.find(x=>x.id===b.dataset.v); if(!e) return; const v=n(e.total);
+    mutateJob(id, x=>{ x.contract=v; x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Contract price set to ${money(v,1)} from estimate ${e.est_num||e.name||""}`}); });
     toast("Contract price set to "+money(v,1)); },
   editContact:b=>editContact(b.dataset.kind, b.dataset.id),
   backupJson:()=>backupJson(), backupCsv:()=>backupCsv(),
@@ -2421,8 +2459,6 @@ document.addEventListener("change", e=>{
   if(el.id==="srcYear"||el.id==="srcFilter"||el.id==="sp-year"||el.id==="sp-from"||el.id==="sp-to"){ /* view filters, handled below or in their modal */ }
   else if(S.offline){ toast("No signal. That change didn't save."); render(); return; }
   if(el.id==="docInput"){ uploadDoc(el); return; }
-  if(el.id==="estInput"){ uploadDoc(el, "Estimate"); return; }
-  if(el.dataset.esttotal && S.openJob){ const did=el.dataset.esttotal, v=el.value===""?null:n(el.value); mutateJob(S.openJob, x=>{ const d=(x.docs||[]).find(y=>y.id===did); if(d) d.total=v; }); return; }
   if(el.id==="srcYear"){ S.srcYear=Number(el.value); render(); return; }
   if(el.id==="srcFilter"){ S.srcFilter=el.value; render(); return; }
   if(el.id==="th1099"){ saveSettings({threshold1099:n(el.value)||2000}); toast("Threshold saved"); return; }
@@ -2703,6 +2739,11 @@ async function loadLive(){
   sweepAlarms(); sweepReminders();
   const lb=S.settings.lastBackupAt; if(!S.nudged && Object.keys(S.jobs).length && (!lb || Date.now()-lb>35*864e5)){ S.nudged=true; setTimeout(()=>toast("Reminder: download a backup in Settings"), 2500); }
 }
+function estChanged(p){
+  const jid=(p.new && p.new.job_id) || (p.old && p.old.job_id);
+  if(jid) delete ESTS[jid]; else Object.keys(ESTS).forEach(k=>delete ESTS[k]);
+  renderSoon();
+}
 function subscribe(){
   if(channel) sb.removeChannel(channel);
   channel = sb.channel("crm")
@@ -2715,6 +2756,9 @@ function subscribe(){
         if(S.mode==="owner" && p.eventType==="INSERT" && p.new.data.submittedBy){ toast(`New appointment from ${p.new.data.submittedBy}: ${p.new.data.name||""}`); sweepAlarms(); } }
       renderSoon();
     })
+    /* estimates and their customer links: reload the job's list next time it shows */
+    .on("postgres_changes", {event:"*", schema:"public", table:"estimates"}, p=>estChanged(p))
+    .on("postgres_changes", {event:"*", schema:"public", table:"estimate_links"}, p=>estChanged(p))
     .on("postgres_changes", {event:"*", schema:"public", table:"settings"}, p=>{ if(p.new && p.new.data){ S.settings={...DEFAULT_SETTINGS, ...p.new.data}; renderSoon(); } })
     .subscribe();
 }
