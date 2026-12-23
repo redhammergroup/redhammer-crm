@@ -368,7 +368,7 @@ const NTFY = "https://ntfy.sh/";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 23 · New Leads inbox and lead company logins";
+const APP_VERSION = "Dec 23 · Delete estimates; delete requests for everything";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -555,7 +555,7 @@ const PERMS = [
   ["addLeads","Add new leads"],["edit","Edit jobs (stages, details, notes, mark lost)"],
   ["money","See money (prices, expenses, profit, payments)"],["expenses","Add expenses & receipt photos"],
   ["payments","Record customer payments & make receipts"],["files","View & upload documents"],
-  ["lost","See Lost Leads"],["profit","See Profit reports"],["delete","Delete leads forever"],
+  ["lost","See Lost Leads"],["profit","See Profit reports"],["delete","Delete anything (leads, estimates, files, expenses, payments, notes). Without this, they send you a delete request."],
   ["own","Only sees their own leads (salesman pipeline). Delete requests come to you."]];
 const PRESETS = {Crew:{b_roofing:1,expenses:1,files:1}, Office:{b_roofing:1,b_other:1,addLeads:1,edit:1,money:1,expenses:1,payments:1,files:1,lost:1},
   Salesman:{b_roofing:1,b_other:1,addLeads:1,edit:1,money:1,expenses:1,payments:1,files:1,lost:1,profit:1,own:1},
@@ -1417,12 +1417,19 @@ function boardArea(){ return (S.search||"").trim() ? searchResults() : deleteReq
 function deleteRequestsBox(){
   if(S.mode!=="owner") return "";
   const list=Object.values(S.jobs).filter(j=>j.deleteRequest).sort((a,b)=>(a.deleteRequest.at||0)-(b.deleteRequest.at||0));
-  if(!list.length) return "";
-  return `<details class="attnbox" open><summary><span class="pill attn">${list.length}</span> Delete ${list.length===1?"request":"requests"} waiting for you</summary>
+  /* requests to delete one thing on a job: an estimate, file, expense, payment, note or sub */
+  const items=Object.values(S.jobs).flatMap(j=>(j.delRequests||[]).map(r=>({j,r}))).sort((a,b)=>(a.r.at||0)-(b.r.at||0));
+  const total=list.length+items.length;
+  if(!total) return "";
+  return `<details class="attnbox" open><summary><span class="pill attn">${total}</span> Delete ${total===1?"request":"requests"} waiting for you</summary>
     <div class="list" style="margin-top:6px">${list.map(j=>{ const r=j.deleteRequest; return `<div class="li" style="flex-wrap:wrap">
       <div class="grow" data-act="open" data-id="${esc(j.id)}" style="cursor:pointer"><div class="t">${esc(j.name||"No name")} <span class="tag">${esc(tradeName(j.trade))}</span></div>
-      <div class="s">${esc(r.by||"Employee")} · ${fdate(r.at)} · ${esc(r.reason||"")}${r.note?": "+esc(r.note):""}</div></div>
-      <button class="btn small danger" data-act="approveDel" data-id="${esc(j.id)}">Approve delete</button><button class="btn small" data-act="denyDel" data-id="${esc(j.id)}">Deny</button></div>`; }).join("")}</div></details>`;
+      <div class="s">Whole lead · ${esc(r.by||"Employee")} · ${fdate(r.at)} · ${esc(r.reason||"")}${r.note?": "+esc(r.note):""}</div></div>
+      <button class="btn small danger" data-act="approveDel" data-id="${esc(j.id)}">Approve delete</button><button class="btn small" data-act="denyDel" data-id="${esc(j.id)}">Deny</button></div>`; }).join("")}
+    ${items.map(({j,r})=>`<div class="li" style="flex-wrap:wrap">
+      <div class="grow" data-act="open" data-id="${esc(j.id)}" style="cursor:pointer"><div class="t">${esc(r.label||"An item")}</div>
+      <div class="s">${esc(j.name||"No name")} · ${esc(r.by||"Employee")} · ${fdate(r.at)} · ${esc(r.reason||"")}</div></div>
+      <button class="btn small danger" data-act="approveItemDel" data-id="${esc(j.id)}" data-item="${esc(r.id)}">Approve delete</button><button class="btn small" data-act="denyItemDel" data-id="${esc(j.id)}" data-item="${esc(r.id)}">Deny</button></div>`).join("")}</div></details>`;
 }
 function searchResults(){
   const q=(S.search||"").trim().toLowerCase(), qd=q.replace(/\D/g,"");
@@ -2056,7 +2063,7 @@ function jobMoney(j,c){
     ${ex.length?`<div class="list">${ex.map(e=>`<div class="li">
       ${e.assetId?`<a href="${urlFor(e.assetId)||"#"}" target="_blank" rel="noopener"><img class="thumb" src="${urlFor(e.assetId)||PIXEL}" alt="Receipt photo"></a>`:`<div class="thumb">No photo</div>`}
       <div class="grow"><div class="t num">${money(n(e.amount),1)} · ${esc(e.category)}${e.subContactId&&contactById("subs",e.subContactId)?" · "+esc(contactById("subs",e.subContactId).name):""}</div><div class="s">${fdate(e.date)}${e.desc?" · "+esc(e.desc):""}</div>${e.assetId?`<div style="margin-top:4px">${driveTag({...e,_list:"expenses"})}</div>`:""}</div>
-      ${S.isOwner?`<button class="btn small ghost danger" data-act="delItem" data-list="expenses" data-item="${esc(e.id)}" aria-label="Delete expense">✕</button>`:""}
+      ${delBtn(j,"expenses",e.id)}
     </div>`).join("")}</div>`:`<p class="small muted" style="margin:0">No expenses yet. Snap a receipt and type the amount.</p>`}
   </div>
   <div class="panel stack">
@@ -2066,7 +2073,7 @@ function jobMoney(j,c){
       <div class="grow"><div class="t num">${ORD[[...(j.payments||[])].sort((a,b)=>(a.date||0)-(b.date||0)).findIndex(x=>x.id===p.id)]||""} payment · ${money(n(p.amount),1)} · ${esc(p.method)}</div><div class="s">${fdate(p.date)}${p.receiptNo?" · Receipt "+esc(p.receiptNo):""}${p.note?" · "+esc(p.note):""}</div>
       <div class="row" style="margin-top:6px;gap:6px"><button class="btn small" data-act="addPayPhoto" data-item="${esc(p.id)}">+ Photo</button></div>
       ${(p.photos||[]).length?`<div class="thumbs">${p.photos.map(ph=>`<a href="${urlFor(ph)||"#"}" target="_blank" rel="noopener"><img class="thumb" src="${urlFor(ph)||PIXEL}" alt="Check or payment photo"></a>`).join("")}</div>`:""}</div>
-      ${S.isOwner?`<button class="btn small ghost danger" data-act="delItem" data-list="payments" data-item="${esc(p.id)}" aria-label="Delete payment">✕</button>`:""}
+      ${delBtn(j,"payments",p.id)}
     </div>`).join("")}</div>`:""}
     <div class="tot num"><span>Balance due</span><span>${money(c.balance,1)}</span></div>
     ${pay.length&&can("payments")?`<button class="btn primary block" data-act="makeReceipt">🧾 Make a receipt</button>`:""}
@@ -2084,7 +2091,7 @@ function jobNotes(j){
   <div class="panel log">${notes.length?`<div class="list">${notes.map(x=>`<div class="li">
     <div class="ic ${x.kind==="call"?"call":x.kind==="stage"?"stage":""}" aria-hidden="true">${ic[x.kind]||"•"}</div>
     <div class="grow"><div class="s">${fdt(x.t)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.text)}</div></div>
-    ${S.isOwner?`<button class="btn small ghost danger" data-act="delItem" data-list="notes" data-item="${esc(x.id)}" aria-label="Delete note">✕</button>`:""}
+    ${delBtn(j,"notes",x.id)}
   </div>`).join("")}</div>`:`<p class="muted small" style="margin:0">No notes yet.</p>`}</div>`;
 }
 function jobSubs(j){
@@ -2092,7 +2099,7 @@ function jobSubs(j){
   return `<div class="panel stack"><h3 class="sec">Subs on this job</h3>
     <div class="field"><label for="f-addSub">Add a sub</label>${contactSelect("subs","addSub","","Pick a sub to add")}</div>
     ${list.length?`<div class="list">${list.map(a=>{ const c=contactById("subs",a.contactId); return `<div class="li" style="display:block">
-      ${c?contactCard("subs", c, S.isOwner?`<button class="btn small ghost danger" data-act="delItem" data-list="subs" data-item="${esc(a.id)}" aria-label="Remove sub from job">✕</button>`:""):`<div class="s muted">Sub was deleted from contacts</div>`}
+      ${c?contactCard("subs", c, delBtn(j,"subs",a.id)):`<div class="s muted">Sub was deleted from contacts</div>`}
       <div class="grid2" style="margin-top:8px">
         <div class="field"><label for="sb-scope-${esc(a.id)}">Scope of work</label><input class="input" id="sb-scope-${esc(a.id)}" data-sub="${esc(a.id)}" data-sk="scope" value="${esc(a.scope||"")}" placeholder="e.g. tear-off & install"></div>
         <div class="field"><label for="sb-price-${esc(a.id)}">Agreed price</label><input class="input num" id="sb-price-${esc(a.id)}" data-sub="${esc(a.id)}" data-sk="price" type="number" inputmode="decimal" step="0.01" value="${a.price??""}" placeholder="0.00"></div>
@@ -2183,7 +2190,7 @@ function jobEstimates(j){
         <div class="s">${[e.est_num, can("money")&&e.total!=null?money(n(e.total),1):"", "saved "+fdate(e.updated_at)].filter(Boolean).map(esc).join(" · ")}</div>
         ${st.links.filter(l=>l.estimate_id===e.id).map(linkRow).join("")}
         ${st.links.some(l=>l.estimate_id===e.id && !l.disabled)?"":`<div class="row" style="margin-top:6px;gap:6px"><button class="btn small primary" data-act="estSend" data-v="${esc(e.id)}">Send to customer</button></div>`}
-        <div class="row" style="margin-top:6px;gap:6px"><button class="btn small" data-act="estOpen" data-v="${esc(e.id)}">Open</button>${can("money")&&n(e.total)?`<button class="btn small ghost" data-act="estContract" data-v="${esc(e.id)}">Use as contract price</button>`:""}</div>
+        <div class="row" style="margin-top:6px;gap:6px"><button class="btn small" data-act="estOpen" data-v="${esc(e.id)}">Open</button>${can("money")&&n(e.total)?`<button class="btn small ghost" data-act="estContract" data-v="${esc(e.id)}">Use as contract price</button>`:""}<span style="margin-left:auto;display:flex;gap:6px;align-items:center">${delBtn(j,"estimates",e.id)}</span></div>
       </div></div>`).join("")}</div>`}
   </div>`;
 }
@@ -2204,7 +2211,7 @@ function jobFiles(j){
       <div class="row" style="margin-top:6px;gap:6px">${d.assetId?`<a class="btn small" href="${urlFor(d.assetId)||"#"}" target="_blank" rel="noopener">Open</a><button class="btn small" data-act="sendDoc" data-item="${esc(d.id)}">Send PDF</button>${d.type==="application/pdf"&&(can("edit")||can("money"))?`<button class="btn small primary" data-act="docLink" data-item="${esc(d.id)}">Send link</button>`:""}`:""}${driveTag({...d,_list:"docs"})}</div>
       ${(()=>{ const st=ESTS[j.id], l=st&&st!=="loading"&&d.assetId&&(st.links||[]).find(x=>x.file_path===d.assetId&&!x.disabled);
         return l?`<div class="s" style="margin-top:4px">Customer link: ${l.views?`opened ${l.views} time${l.views>1?"s":""}, last ${esc(fdtLong(Date.parse(l.last_viewed_at)))}`:"not opened yet"} <button class="btn small ghost" data-act="estLinkOff" data-v="${esc(l.token)}" style="margin-left:4px">Turn off link</button></div>`:""; })()}</div>
-      ${S.isOwner?`<button class="btn small ghost danger" data-act="delItem" data-list="docs" data-item="${esc(d.id)}" aria-label="Delete document">✕</button>`:""}
+      ${delBtn(j,"docs",d.id)}
     </div>`).join("")}</div>`:""}
   </div>
   <div class="panel stack"><h3 class="sec">Also on this job</h3>
@@ -2486,6 +2493,86 @@ function removeLead(id){
       closeModal(); S.openJob=null; deleteJobDoc(j.id); toast("Deleted forever"); });
   });
 }
+/* ----- deleting: the owner, or an employee with "Delete anything", deletes right away.
+   Everyone else sends a delete request (job.delRequests) the owner approves or denies.
+   delete-requests.sql enforces the same rule in the database. ----- */
+const canDelete = () => S.mode==="owner" || can("delete");
+const DEL_NOUN = {expenses:"expense", payments:"payment", docs:"document", notes:"note", subs:"sub", estimates:"estimate"};
+const estById = (jobId, id) => { const st=ESTS[jobId]; return st && st!=="loading" ? (st.list||[]).find(e=>e.id===id) : null; };
+function describeItem(j, list, item){
+  if(list==="estimates"){ const e=estById(j.id, item); return "estimate "+(e?`"${e.name||e.est_num||"Estimate"}"${e.total!=null&&can("money")?" ("+money(n(e.total),1)+")":""}`:""); }
+  const it=(j[list]||[]).find(x=>x.id===item); if(!it) return DEL_NOUN[list]||"item";
+  if(list==="expenses") return `expense ${money(n(it.amount),1)} · ${it.category||""}${it.desc?" · "+it.desc:""}`;
+  if(list==="payments") return `payment ${money(n(it.amount),1)} · ${it.method||""}`;
+  if(list==="docs") return `document "${it.name||"file"}"`;
+  if(list==="notes") return `note "${String(it.text||"").slice(0,60)}${String(it.text||"").length>60?"…":""}"`;
+  if(list==="subs"){ const c=contactById("subs", it.contactId); return "sub "+(c?c.name:"")+" from this job"; }
+  return DEL_NOUN[list]||"item";
+}
+/* the ✕ (or, for someone who has to ask, the 🗑 request button) next to anything on a job */
+function delBtn(j, list, item){
+  const req=(j.delRequests||[]).find(r=>r.list===list && r.item===item), noun=DEL_NOUN[list]||"item";
+  if(canDelete()) return `${req?`<span class="pill attn" title="${esc(req.by)}: ${esc(req.reason)}">Delete requested</span>`:""}<button class="btn small ghost danger" data-act="${list==="estimates"?"delEst":"delItem"}" data-list="${list}" data-item="${esc(item)}" aria-label="Delete ${noun}">✕</button>`;
+  if(S.mode!=="employee") return "";
+  if(req) return req.email===myEmail() ? `<button class="btn small ghost" data-act="cancelItemDel" data-item="${esc(req.id)}" title="Cancel your delete request">Delete requested ✕</button>` : `<span class="pill attn">Delete requested</span>`;
+  return `<button class="btn small ghost" data-act="reqDel" data-list="${list}" data-item="${esc(item)}" aria-label="Ask to delete ${noun}" title="Ask to delete">🗑</button>`;
+}
+function requestDelete(jobId, list, item){
+  const j=S.jobs[jobId]; if(!j) return;
+  const what=describeItem(j, list, item);
+  openModal(`<h2>Ask to delete</h2><p class="muted" style="margin:0">${esc(what)} · ${esc(j.name||"")}</p>
+    <div class="field"><label for="dr-note">Why? (required)</label><textarea class="input" id="dr-note" placeholder="e.g. Added it twice, wrong job"></textarea></div>
+    <p class="small muted" style="margin:0">Gabriel gets your reason and approves or denies it. Nothing is deleted until then.</p>
+    <div class="row"><button class="btn primary" id="dr-go">Send request</button><button class="btn ghost" data-act="closeModal">Cancel</button></div>`, box=>{
+    box.querySelector("#dr-go").addEventListener("click", ()=>{
+      const reason=box.querySelector("#dr-note").value.trim(); if(!reason){ toast("Add a quick note on why"); box.querySelector("#dr-note").focus(); return; }
+      const by=(S.me&&S.me.name)||myEmail();
+      mutateJob(jobId, x=>{ x.delRequests=[...(x.delRequests||[]), {id:rid(), list, item, label:what, by, email:myEmail(), at:Date.now(), reason}]; });
+      if(S.settings.notifyTopic) pushAlert(S.settings.notifyTopic, {title:"Delete request", message:`${by} wants to delete ${what} on ${j.name||"a job"}: ${reason}`, priority:4, tags:"wastebasket"});
+      closeModal(); toast("Sent for approval");
+    });
+  });
+}
+/* takes one item off a job, and its photos or file out of storage */
+async function removeItem(jobId, list, item, extra){
+  const it=(S.jobs[jobId]?.[list]||[]).find(x=>x.id===item);
+  await mutateJob(jobId, x=>{ x[list]=(x[list]||[]).filter(y=>y.id!==item); if(extra) extra(x); });
+  if(it){ const ps=[it.assetId,it.proof,...(it.photos||[])].filter(Boolean); if(ps.length) await sb.storage.from(BUCKET).remove(ps); }
+}
+/* deletes an estimate, and its uploaded photos unless another estimate on the job still uses them */
+async function deleteEstimate(estId){
+  const {data:e, error}=await sb.from("estimates").select("id,job_id,data").eq("id", estId).maybeSingle();
+  if(error) throw error;
+  if(!e) return;
+  const ups=x=>((x && x.report && x.report.uploads)||[]).map(u=>u && u.path).filter(Boolean);
+  const {data:gone, error:de}=await sb.from("estimates").delete().eq("id", estId).select("id");
+  if(de) throw de;
+  if(!gone || !gone.length) throw new Error("you don't have access to delete estimates");
+  const paths=ups(e.data);
+  if(paths.length && e.job_id){
+    const {data:others}=await sb.from("estimates").select("data").eq("job_id", e.job_id);
+    const used=new Set((others||[]).flatMap(o=>ups(o.data)));
+    const free=paths.filter(p=>!used.has(p)); if(free.length) await sb.storage.from(BUCKET).remove(free);
+  }
+  if(e.job_id) delete ESTS[e.job_id];
+  renderSoon();
+}
+async function approveItemDel(jobId, reqId){
+  const j=S.jobs[jobId], r=j && (j.delRequests||[]).find(x=>x.id===reqId); if(!r) return;
+  confirmBox("Delete "+(r.label||"this")+"?", `${r.by||"An employee"} asked: ${r.reason||""}. This can't be undone.`, "Delete", async ()=>{
+    const done=x=>{ x.delRequests=(x.delRequests||[]).filter(y=>y.id!==reqId); x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Deleted ${r.label||"an item"} (asked by ${r.by||"an employee"}: ${r.reason||""})`}); };
+    try{
+      if(r.list==="estimates"){ await deleteEstimate(r.item); await mutateJob(jobId, done); }
+      else await removeItem(jobId, r.list, r.item, done);
+      toast("Deleted");
+    }catch(err){ toast("Didn't delete: "+(err&&err.message||err)); }
+  });
+}
+function denyItemDel(jobId, reqId){
+  const j=S.jobs[jobId], r=j && (j.delRequests||[]).find(x=>x.id===reqId); if(!r) return;
+  mutateJob(jobId, x=>{ x.delRequests=(x.delRequests||[]).filter(y=>y.id!==reqId); x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Delete request denied: ${r.label||"an item"} (asked by ${r.by||"an employee"})`}); });
+  toast("Request denied. It stays.");
+}
 function markLost(){
   const j=S.jobs[S.openJob]; if(!j) return;
   openModal(`<h2>Mark as lost</h2><p class="muted" style="margin:0">It leaves the board and goes to Lost Leads, with all its notes, so you can call back later.</p>
@@ -2691,15 +2778,26 @@ const ACT = {
   },
   delItem:b=>{
     const needL={expenses:"expenses",payments:"payments",notes:"edit",docs:"files",partnerPayouts:"owner",subs:"edit"}[b.dataset.list]||"edit";
-    if(!(needL==="owner"?S.mode==="owner":can(needL))){ toast("You don't have access to that"); return; }
+    if(!(needL==="owner"?S.mode==="owner":can(needL) || can("delete")) || !canDelete()){ toast("You don't have access to that"); return; }
     const id=S.openJob, list=b.dataset.list, item=b.dataset.item;
     const labels={expenses:"expense",payments:"payment",notes:"note",docs:"document",partnerPayouts:"payout",subs:"sub from this job"};
     confirmBox("Delete "+labels[list]+"?", "This can't be undone. Any copy already in Google Drive stays there.", "Delete", async ()=>{
-      const it=(S.jobs[id]?.[list]||[]).find(x=>x.id===item);
-      await mutateJob(id, x=>{ x[list]=(x[list]||[]).filter(y=>y.id!==item); });
-      if(it){ const ps=[it.assetId,it.proof,...(it.photos||[])].filter(Boolean); if(ps.length) await sb.storage.from(BUCKET).remove(ps); }
+      await removeItem(id, list, item);
       toast("Deleted");
     });
+  },
+  delEst:b=>{
+    if(!canDelete()){ toast("You don't have access to that"); return; }
+    const id=b.dataset.item, e=estById(S.openJob, id);
+    confirmBox(`Delete ${e?"estimate "+(e.name||e.est_num||""):"this estimate"}?`, "It's gone from the estimator too, with its uploaded photos. PDFs already sent stay under Documents, and customer links keep working until you turn them off.", "Delete", async ()=>{
+      try{ await deleteEstimate(id); toast("Estimate deleted"); }catch(err){ toast("Didn't delete: "+(err&&err.message||err)); }
+    });
+  },
+  reqDel:b=>requestDelete(S.openJob, b.dataset.list, b.dataset.item),
+  approveItemDel:b=>approveItemDel(b.dataset.id, b.dataset.item),
+  denyItemDel:b=>denyItemDel(b.dataset.id, b.dataset.item),
+  cancelItemDel:b=>{ const id=b.dataset.id||S.openJob;
+    mutateJob(id, x=>{ x.delRequests=(x.delRequests||[]).filter(r=>!(r.id===b.dataset.item && r.email===myEmail())); }); toast("Request cancelled");
   },
   editPartner:b=>editPartner(b.dataset.id),
   signOut:async()=>{ await sb.auth.signOut(); },
@@ -2710,7 +2808,7 @@ const ACT = {
 const NEED = {addColumn:"owner", renameCol:"owner", approveDel:"owner", denyDel:"edit", stage:"edit", nextStage:"edit", convertBoard:"edit", scanContract:"files", toggleSigned:"edit", toggleBuilt:"edit", setPath:"edit", ackAttn:"edit", addNote:"edit", logCall:"edit", logEmail:"edit",
   reopen:"edit", addPayPhoto:"payments", addPayment:"payments", makeReceipt:"payments", addExpense:"expenses", estToContract:"money", addPayout:"owner", editPartner:"owner",
   backupJson:"owner", backupCsv:"owner", testAlarm:"owner", editEmployee:"owner", editContact:"owner", subProfile:"owner", quickAdd:"addLeads",
-  assignLead:"owner", rejectLead:"owner", editLeadCo:"owner"};
+  assignLead:"owner", rejectLead:"owner", editLeadCo:"owner", approveItemDel:"owner", denyItemDel:"owner"};
 document.addEventListener("click", e=>{
   const a=e.target.closest("[data-act]"); if(!a) return;
   const need=NEED[a.dataset.act];
@@ -3036,6 +3134,7 @@ function subscribe(){
         if(!mineOnly(nj)){ delete S.jobs[p.new.id]; delete VER[p.new.id]; if(S.openJob===p.new.id) S.openJob=null; renderSoon(); return; }
         S.jobs[p.new.id]=nj; if(p.new.updated_at) VER[p.new.id]=p.new.updated_at;
         if(S.mode==="owner" && nj.deleteRequest && !(prev && prev.deleteRequest)) toast(`Delete request from ${nj.deleteRequest.by||"an employee"}: ${nj.name||""}`);
+        if(S.mode==="owner"){ const had=new Set(((prev&&prev.delRequests)||[]).map(r=>r.id)), fresh=(nj.delRequests||[]).find(r=>!had.has(r.id)); if(fresh && prev) toast(`Delete request from ${fresh.by||"an employee"}: ${fresh.label||""}`); }
         if(S.mode==="owner" && p.eventType==="INSERT" && p.new.data.submittedBy){ toast(p.new.trade===INBOX ? `New lead from ${p.new.data.submittedBy} in New Leads: ${p.new.data.name||""}` : `New appointment from ${p.new.data.submittedBy}: ${p.new.data.name||""}`); sweepAlarms(); } }
       renderSoon();
     })
