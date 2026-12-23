@@ -16,7 +16,7 @@ declare
   topic text := (select data->>'notifyTopic' from public.settings where id = 1);
   by_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
   who text;
-  board text := case new.trade when 'roofing' then 'Roofing' else 'Retail' end;
+  board text := case new.trade when 'roofing' then 'Roofing' when 'inbox' then 'New Leads' else 'Retail' end;
   src text := case when d->>'source' = 'Other' then coalesce(nullif(trim(d->>'sourceOther'), ''), 'Other') else d->>'source' end;
 begin
   if topic is null or public.is_owner() then return null; end if;
