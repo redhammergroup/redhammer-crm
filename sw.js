@@ -1,6 +1,7 @@
 /* Red Hammer CRM offline support: keeps a copy of the app on the device so it opens with no signal.
-   Live data (Supabase) and alerts (ntfy) always go to the network and are never cached here. */
-const CACHE = "rh-app-v3";
+   Live data (Supabase) and alerts (ntfy) always go to the network and are never cached here.
+   Also shows the CRM's own notifications (web push, sent by the push-send function) and opens the lead when one is tapped. */
+const CACHE = "rh-app-v4";
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
@@ -37,4 +38,27 @@ self.addEventListener("fetch", e => {
     if (res.ok || res.type === "opaque") { const cp = res.clone(); caches.open(CACHE).then(c => c.put(r, cp)); }
     return res;
   })));
+});
+
+/* ---------- notifications ---------- */
+self.addEventListener("push", e => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch (err) { m = {title: "Red Hammer", body: e.data ? e.data.text() : ""}; }
+  const alarm = /^(alarm|rem)-/.test(m.tag || "");
+  e.waitUntil(self.registration.showNotification(m.title || "Red Hammer", {
+    body: m.body || "", tag: m.tag || undefined, renotify: !!m.tag, data: {url: m.url || "./"},
+    icon: "icon-192.png", badge: "icon-192.png",
+    requireInteraction: alarm, vibrate: alarm ? [400, 200, 400, 200, 400] : [200]
+  }));
+});
+/* tapping one opens the lead: in the CRM if it's already open, otherwise in a new window */
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || "./", self.location.href).href;
+  const job = new URL(url).searchParams.get("job");
+  e.waitUntil(self.clients.matchAll({type: "window", includeUncontrolled: true}).then(list => {
+    const open = list.find(c => c.url.startsWith(self.registration.scope));
+    if (open) { if (job) open.postMessage({openJob: job}); return open.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });

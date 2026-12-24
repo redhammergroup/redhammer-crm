@@ -68,6 +68,7 @@ begin
      or (o->'address') is distinct from (n->'address')
      or (o->'phone') is distinct from (n->'phone')
      or (o->'email') is distinct from (n->'email')
+     or (o->'ownerEmail') is distinct from (n->'ownerEmail')
      or ol is distinct from nl
      or tg_op = 'DELETE' then
     perform public.gcal_kick();

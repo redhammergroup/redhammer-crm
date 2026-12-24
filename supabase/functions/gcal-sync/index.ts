@@ -1,6 +1,8 @@
 // Red Hammer CRM -> Google Calendar (one-way).
-// Every job with an appointment gets a matching event on your Google Calendar.
-// Moving, renaming or clearing the appointment (or marking the job dead) updates or removes the event.
+// Every job with an appointment gets a matching event on your Google Calendar, and on the Google Calendar
+// of the salesman on the lead when his calendar is turned on (CRM > Settings > Employees) and shared with
+// the service account. Moving, renaming or clearing the appointment, marking the job dead, or handing the
+// lead to someone else updates or removes the events.
 //
 // Runs when the database calls it (gcal-sync.sql: right after an appointment changes, plus every 10 minutes).
 // Secrets (Supabase > Edge Functions > Secrets):
@@ -53,8 +55,9 @@ async function googleToken(): Promise<string> {
   return token.value;
 }
 
-async function gcal(method: string, path: string, body?: unknown): Promise<Response> {
-  const cal = encodeURIComponent(Deno.env.get("GOOGLE_CALENDAR_ID") || "");
+// calId: a salesman's calendar (his Gmail address); none = your calendar (GOOGLE_CALENDAR_ID)
+async function gcal(method: string, path: string, body?: unknown, calId?: string): Promise<Response> {
+  const cal = encodeURIComponent(calId || Deno.env.get("GOOGLE_CALENDAR_ID") || "");
   if (!cal) throw new Error("GOOGLE_CALENDAR_ID secret is missing");
   return fetch(`https://www.googleapis.com/calendar/v3/calendars/${cal}/events${path}`, {
     method,
@@ -68,7 +71,8 @@ async function gcal(method: string, path: string, body?: unknown): Promise<Respo
 const eventId = (jobId: string) => "rhcrm" + Array.from(new TextEncoder().encode(jobId), (b) => b.toString(16).padStart(2, "0")).join("");
 
 type Job = { id: string; trade: string; stage: string; lost: boolean; appt: string; name: string | null; address: string | null;
-  phone: string | null; email: string | null; source: string | null; source_other: string | null; submitted_by: string | null };
+  phone: string | null; email: string | null; source: string | null; source_other: string | null; submitted_by: string | null;
+  owner_email: string | null };
 
 function eventFor(j: Job) {
   const start = Number(j.appt);
@@ -93,15 +97,15 @@ function eventFor(j: Job) {
   };
 }
 
-async function putEvent(j: Job) {
+async function putEvent(j: Job, calId?: string) {
   const id = eventId(j.id), ev = eventFor(j);
-  let r = await gcal("PUT", "/" + id, ev);                       // update (also brings back a deleted one)
-  if (r.status === 404) r = await gcal("POST", "", { id, ...ev }); // first time: create it
+  let r = await gcal("PUT", "/" + id, ev, calId);                       // update (also brings back a deleted one)
+  if (r.status === 404) r = await gcal("POST", "", { id, ...ev }, calId); // first time: create it
   if (!r.ok) throw new Error(`Google refused event for ${j.name || j.id}: ${r.status} ${(await r.text()).slice(0, 300)}`);
 }
 
-async function removeEvent(jobId: string) {
-  const r = await gcal("DELETE", "/" + eventId(jobId));
+async function removeEvent(jobId: string, calId?: string) {
+  const r = await gcal("DELETE", "/" + eventId(jobId), undefined, calId);
   if (!r.ok && r.status !== 404 && r.status !== 410) throw new Error(`Google refused delete: ${r.status} ${(await r.text()).slice(0, 300)}`);
 }
 
@@ -115,36 +119,59 @@ async function sync(tx: any) {
   const jobs: Job[] = await tx`
     select id, trade, stage, lost, data->>'appointmentAt' as appt, data->>'name' as name, data->>'address' as address,
            data->>'phone' as phone, data->>'email' as email, data->>'source' as source, data->>'sourceOther' as source_other,
-           data->>'submittedBy' as submitted_by
+           data->>'submittedBy' as submitted_by, lower(data->>'ownerEmail') as owner_email
     from public.jobs where data->>'appointmentAt' ~ '^[0-9]+$'`;
-  const synced = new Map((await tx`select job_id, synced_key, starts_at from public.gcal_events`).map((r: any) => [r.job_id, r]));
+  // salesmen whose calendar is on: login email -> calendar (cal "" is yours)
+  const reps = new Map((await tx`select lower(email) as email, coalesce(nullif(trim(cal_id), ''), email) as cal
+    from public.employees where cal_on and active`).map((r: any) => [r.email, String(r.cal).toLowerCase()]));
+  const synced = new Map((await tx`select job_id, cal, synced_key, starts_at from public.gcal_events`).map((r: any) => [r.job_id + "|" + r.cal, r]));
+  const bad = new Map<string, string>(); // a salesman calendar Google refused this run: skip it, tell the CRM why
+  const ok = new Set<string>();
 
   let calls = 0, put = 0, removed = 0;
   const wanted = new Set<string>();
-  for (const j of jobs) {
+  outer: for (const j of jobs) {
     if (j.lost) continue;
-    const row = synced.get(j.id);
-    if (!row && Number(j.appt) < now - BACKFILL_DAYS * 864e5) continue; // old appointment never synced: leave it out
-    wanted.add(j.id);
-    const key = JSON.stringify(eventFor(j));
-    if (row?.synced_key === key) continue;
-    if (calls++ >= MAX_CALLS) break;
-    await putEvent(j);
-    await tx`insert into public.gcal_events (job_id, synced_key, starts_at, updated_at) values (${j.id}, ${key}, ${Number(j.appt)}, now())
-              on conflict (job_id) do update set synced_key = excluded.synced_key, starts_at = excluded.starts_at, updated_at = now()`;
-    put++;
+    const repCal = j.owner_email ? reps.get(j.owner_email) : undefined;
+    for (const cal of repCal ? ["", repCal] : [""]) {
+      const k = j.id + "|" + cal, row = synced.get(k);
+      if (!row && Number(j.appt) < now - BACKFILL_DAYS * 864e5) continue; // old appointment never synced: leave it out
+      wanted.add(k);
+      if (bad.has(cal)) continue;
+      const key = JSON.stringify(eventFor(j));
+      if (row?.synced_key === key) continue;
+      if (calls++ >= MAX_CALLS) break outer;
+      try { await putEvent(j, cal || undefined); }
+      catch (e) { if (!cal) throw e; bad.set(cal, String((e as Error)?.message || e).slice(0, 300)); continue; }
+      if (cal) ok.add(cal);
+      await tx`insert into public.gcal_events (job_id, cal, synced_key, starts_at, updated_at) values (${j.id}, ${cal}, ${key}, ${Number(j.appt)}, now())
+                on conflict (job_id, cal) do update set synced_key = excluded.synced_key, starts_at = excluded.starts_at, updated_at = now()`;
+      put++;
+    }
   }
-  // appointment cleared, job dead or deleted: take upcoming events off the calendar (past ones stay as history)
-  for (const [jobId, row] of synced) {
-    if (wanted.has(jobId)) continue;
+  // appointment cleared, job dead or deleted, lead moved to someone else, or his calendar turned off:
+  // take upcoming events off that calendar (past ones stay as history)
+  for (const [k, row] of synced) {
+    if (wanted.has(k)) continue;
+    const cal = row.cal || "";
     if (Number(row.starts_at) > now) {
       if (calls++ >= MAX_CALLS) break;
-      await removeEvent(jobId);
-      removed++;
+      try { await removeEvent(row.job_id, cal || undefined); removed++; }
+      catch (e) { if (!cal) throw e; } // a calendar no longer shared: nothing more to do there
     }
-    await tx`delete from public.gcal_events where job_id = ${jobId}`;
+    await tx`delete from public.gcal_events where job_id = ${row.job_id} and cal = ${cal}`;
   }
-  return { put, removed };
+  // each salesman sees in the CRM whether his calendar is working (a quick look if nothing was written to it)
+  for (const cal of new Set(reps.values())) {
+    if (ok.has(cal) || bad.has(cal)) continue;
+    const r = await gcal("GET", "?maxResults=1", undefined, cal);
+    if (r.ok) ok.add(cal); else bad.set(cal, `Google says ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  }
+  for (const [email, cal] of reps) {
+    if (bad.has(cal)) await tx`update public.employees set cal_error = ${bad.get(cal)!} where lower(email) = ${email}`;
+    else if (ok.has(cal)) await tx`update public.employees set cal_error = null, cal_ok_at = now() where lower(email) = ${email}`;
+  }
+  return { put, removed, calendarsFailing: bad.size };
 }
 
 // Test (?test=1): one reusable event 10 minutes out whose pop-up reminder fires in about 5 minutes.
@@ -179,6 +206,8 @@ Deno.serve(async (req) => {
     if (check) { const r = await gcal("GET", "/" + eventId(check)); const e = await r.json();
       return Response.json(r.ok ? { status: e.status, summary: e.summary, start: e.start, updated: e.updated, reminders: e.reminders } : { error: r.status }); }
     if (test !== null) return Response.json(await testReminder());
+    const sa = JSON.parse(Deno.env.get("GOOGLE_SERVICE_ACCOUNT") || "{}");
+    if (sa.client_email) await sql`update public.gcal_config set sa_email = ${sa.client_email} where id = 1 and sa_email is distinct from ${sa.client_email}`;
     const result = await sql.begin((tx) => sync(tx));
     await sql`update public.gcal_config set last_run = now(), last_error = null where id = 1`;
     return Response.json(result);
