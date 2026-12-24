@@ -367,7 +367,7 @@ const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Notes show who wrote them";
+const APP_VERSION = "Dec 24 · Edit your own notes";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -665,7 +665,10 @@ const chains = {};
 const VER = {};
 /* who's writing: shown under each note they add */
 const myName = () => S.mode==="owner" ? "Gabriel" : (S.me && S.me.name) || myEmail() || "Someone";
-function stampNotes(j, had){ (j.notes||[]).forEach(x=>{ if(x && !x.by && !had.has(x.id)) x.by=myName(); }); }
+function stampNotes(j, had){ (j.notes||[]).forEach(x=>{ if(x && !x.by && !had.has(x.id)){ x.by=myName(); x.byEmail=myEmail(); } }); }
+/* only the person who wrote a note can change it (typed notes, call and email logs; not the CRM's own records) */
+const canEditNote = x => ["note","call","email"].includes(x.kind||"note")
+  && (x.byEmail ? String(x.byEmail).toLowerCase()===myEmail() : S.mode==="owner" && x.by==="Gabriel");
 function mutateJob(id, fn){
   chains[id] = (chains[id]||Promise.resolve()).then(async () => {
     const base = S.jobs[id]; if(!base) return;
@@ -2360,7 +2363,8 @@ function jobNotes(j){
   </div>
   <div class="panel log">${notes.length?`<div class="list">${notes.map(x=>`<div class="li">
     <div class="ic ${x.kind==="call"?"call":x.kind==="stage"?"stage":""}" aria-hidden="true">${ic[x.kind]||"•"}</div>
-    <div class="grow"><div class="s">${fdt(x.t)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.text)}</div>${x.by?`<div class="s small muted" style="margin-top:2px">— ${esc(x.by)}</div>`:""}</div>
+    <div class="grow"><div class="s">${fdt(x.t)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.text)}</div>${x.by?`<div class="s small muted" style="margin-top:2px">— ${esc(x.by)}${x.editedAt?" · edited":""}</div>`:""}</div>
+    ${canEditNote(x)?`<button class="btn small ghost" data-act="editNote" data-item="${esc(x.id)}" aria-label="Edit your note">✎</button>`:""}
     ${delBtn(j,"notes",x.id)}
   </div>`).join("")}</div>`:`<p class="muted small" style="margin:0">No notes yet.</p>`}</div>`;
 }
@@ -2975,6 +2979,18 @@ const ACT = {
   remUndo:b=>{ setRem(b.dataset.job, b.dataset.item, r=>{ r.done=false; r.doneAt=null; }); },
   remSnooze:b=>{ setRem(b.dataset.job, b.dataset.item, r=>{ r.at = Math.max(r.at, Date.now()) + 864e5; r.alarmFor=null; }); toast("Moved to tomorrow"); },
   removeLead:b=>removeLead(b.dataset.id),
+  editNote:b=>{ const id=S.openJob, j=S.jobs[id], x=j && (j.notes||[]).find(n=>n.id===b.dataset.item); if(!x) return;
+    if(!canEditNote(x)){ toast("Only the person who wrote a note can edit it"); return; }
+    openModal(`<h2>Edit your note</h2>
+      <div class="field"><label for="en-text">Note</label><textarea class="input" id="en-text" style="min-height:120px">${esc(x.text||"")}</textarea></div>
+      <div class="row"><button class="btn primary" id="en-go">Save</button><button class="btn ghost" data-act="closeModal">Cancel</button></div>`, box=>{
+      box.querySelector("#en-go").addEventListener("click", ()=>{
+        const text=box.querySelector("#en-text").value.trim(); if(!text){ toast("A note can't be empty. Delete it instead."); return; }
+        if(text===x.text){ closeModal(); return; }
+        mutateJob(id, y=>{ const n=(y.notes||[]).find(z=>z.id===x.id); if(n){ n.text=text; n.editedAt=Date.now(); } });
+        closeModal(); toast("Note updated");
+      });
+    }); },
   renameDoc:b=>renameDoc(S.openJob, b.dataset.item),
   makeReceipt:()=>makeReceipt(),
   sendDoc:async b=>{ const j=S.jobs[S.openJob], d=(j.docs||[]).find(x=>x.id===b.dataset.item); if(!d||!d.assetId) return;

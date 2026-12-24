@@ -102,9 +102,21 @@ begin
   if (d->'docs') is distinct from (o->'docs') and not (public.emp_can('files') or public.emp_can('payments') or public.emp_can('money')) then
     raise exception 'You need Documents access to change files';
   end if;
-  if (d->'notes') is distinct from (o->'notes')
-     and not (public.emp_can('edit') or public.emp_can('delete') or coalesce(d->'notes','[]'::jsonb) @> coalesce(o->'notes','[]'::jsonb)) then
-    raise exception 'You need Edit jobs access to change notes';
+  -- notes: anyone may add one, signed as themselves; changing one takes being the one who wrote it
+  -- (removing one takes "Delete anything", checked above)
+  if exists (select 1
+      from jsonb_array_elements(case when jsonb_typeof(o->'notes') = 'array' then o->'notes' else '[]'::jsonb end) a
+      join jsonb_array_elements(case when jsonb_typeof(d->'notes') = 'array' then d->'notes' else '[]'::jsonb end) b on b->>'id' = a->>'id'
+      where b is distinct from a
+        and (lower(coalesce(a->>'byEmail', '')) <> public.my_email() or lower(coalesce(b->>'byEmail', '')) <> public.my_email())) then
+    raise exception 'Only the person who wrote a note can edit it';
+  end if;
+  if exists (select 1
+      from jsonb_array_elements(case when jsonb_typeof(d->'notes') = 'array' then d->'notes' else '[]'::jsonb end) b
+      where coalesce(b->>'byEmail', '') <> '' and lower(b->>'byEmail') <> public.my_email()
+        and not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(o->'notes') = 'array' then o->'notes' else '[]'::jsonb end) a
+                        where a->>'id' = b->>'id')) then
+    raise exception 'A new note is signed with your own name';
   end if;
   if (d->'workDesc') is distinct from (o->'workDesc') and not (public.emp_can('edit') or public.emp_can('payments')) then
     raise exception 'You need Edit jobs access to change the work description';

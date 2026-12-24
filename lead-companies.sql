@@ -72,7 +72,7 @@ begin
     'routePending', coalesce(co.rep_email, '') = '' and coalesce(co.auto_route, true),
     'createdAt', now_ms, 'updatedAt', now_ms, 'lastContact', null, 'closedAt', null, 'driveFolderId', null,
     'notes', jsonb_build_array(jsonb_build_object('id', jid || 'n', 't', now_ms, 'kind', 'note',
-      'text', 'Sent by ' || co.name || case when note <> '' then E'\n' || note else '' end, 'by', co.name)),
+      'text', 'Sent by ' || co.name || case when note <> '' then E'\n' || note else '' end, 'by', co.name, 'byEmail', lower(co.email))),
     'expenses', '[]'::jsonb, 'payments', '[]'::jsonb, 'docs', '[]'::jsonb);
 
   insert into public.jobs (id, trade, stage, lost, partner_id, data) values (jid, 'inbox', 'New', false, null, d);
