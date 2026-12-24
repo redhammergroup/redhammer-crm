@@ -367,7 +367,7 @@ const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Salesmen edit their own columns";
+const APP_VERSION = "Dec 24 · Salesman commission";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -460,6 +460,15 @@ const tradeName = t => t===INBOX ? "New Leads" : (TRADES.find(x=>x[0]===t)||[])[
 
 /* a job has a profit split only when its lead source is a partner (e.g. Tony) */
 const paidOut = j => (j.partnerPayouts||[]).reduce((a,p)=>a+n(p.amount),0);
+/* one salesman's commission: earned (closed jobs), paid to him, still owed, expected on open jobs */
+function commTotals(jobs){
+  const t={earned:0, paid:0, owed:0, pipe:0, closed:0, open:0, sales:0};
+  jobs.forEach(j=>{ if(j.trade===INBOX) return; const c=calc(j); t.paid+=commPaid(j);
+    if(!j.lost && isClosed(j)){ t.earned+=c.comm; t.closed++; t.sales+=c.contract; }
+    else if(!j.lost){ t.pipe+=c.comm; t.open++; } });
+  t.owed=Math.max(0, t.earned-t.paid); return t;
+}
+const rateText = r => r && r.pct ? `${r.pct}% of ${r.basis==="contract"?"the contract price":"profit"}` : "no commission set";
 function partnerTotals(jobs){
   const t={earned:0, paid:0, owed:0, pipeShare:0, pipeRevenue:0, closedRevenue:0, collected:0, closed:0, open:0, dead:0, appts:0, opened:0, signed:0};
   jobs.forEach(j=>{ const c=calc(j), po=paidOut(j); t.paid+=po; t.collected+=c.paid;
@@ -597,7 +606,7 @@ const repName = email => { const m=String(email||"").toLowerCase(), e=(S.employe
 function loadEmployees(){
   if(S.mode!=="owner" || S.empLoading || Array.isArray(S.employees)) return;
   S.empLoading=true;
-  sb.from("employees").select("*").order("name").then(({data,error})=>{ S.empLoading=false; S.employees=error?[]:(data||[]); S.empErr=error?error.message:""; renderSoon(); });
+  sb.from("employees").select("*").order("name").then(({data,error})=>{ S.empLoading=false; S.employees=error?[]:(data||[]); S.empErr=error?error.message:""; keepRates(); renderSoon(); });
 }
 try{ S.pipeline=localStorage.getItem("rh-pipeline")||""; }catch(e){ S.pipeline=""; }
 const myTrades = () => TRADES.filter(([k])=>can("b_"+k));
@@ -610,6 +619,15 @@ function partnerFor(j){
   if(src==="tony") return S.settings.partners.find(x=>x.id==="tony") || TONY_DEFAULT;
   return null;
 }
+/* commission rates: Gabriel's copy of every salesman (kept even while Settings reloads the list), a salesman his own */
+function keepRates(){ if(Array.isArray(S.employees)) S.rates=Object.fromEntries(S.employees.map(e=>[String(e.email).toLowerCase(), e])); }
+function commissionFor(j){
+  const em=String(j&&j.ownerEmail||"").toLowerCase(); if(!em) return null;
+  const e = S.mode==="owner" ? (S.rates||{})[em] : (em===myEmail() ? S.me : null);
+  if(!e) return null;
+  return {email:em, name:e.name||e.email, pct:n(e.commission_pct), basis:e.commission_basis==="contract"?"contract":"profit"};
+}
+const commPaid = j => (j.commPayouts||[]).reduce((a,p)=>a+n(p.amount),0);
 function calc(j){
   const contract = n(j.contract);
   const expenses = (j.expenses||[]).reduce((a,e)=>a+n(e.amount),0);
@@ -622,7 +640,15 @@ function calc(j){
     basis = j.splitBasis || partner?.basis || "profit";
     cut = (basis==="contract" ? contract : Math.max(profit,0)) * pct/100;
   }
-  return {contract, expenses, paid, profit, cut, net: profit-cut, balance: contract-paid, pct, basis, partner};
+  /* the salesman on the lead: his rate (or this job's own), off profit (contract minus expenses) or the contract price */
+  const rep = commissionFor(j);
+  let comm = 0, commPct = 0, commBasis = "profit";
+  if(rep){
+    commPct = j.commPct!=null && j.commPct!=="" ? n(j.commPct) : rep.pct;
+    commBasis = j.commBasis || rep.basis;
+    comm = (commBasis==="contract" ? contract : Math.max(profit,0)) * commPct/100;
+  }
+  return {contract, expenses, paid, profit, cut, comm, commPct, commBasis, rep, net: profit-cut-comm, balance: contract-paid, pct, basis, partner};
 }
 const isClosed = j => j.stage === CLOSED[j.trade];
 
@@ -1830,12 +1856,72 @@ function leadSourceSection(range, pl){
       <div><div class="label" style="margin-bottom:6px">Revenue closed · ${money(totR)}</div>${mcols(mr, kMoney, "Revenue closed per month")}</div>
     </div>`;
 }
+/* the date range boxes at the top of the Profit page */
+function profitRangeBox(){
+  return `<div class="panel" style="padding:12px 14px"><div class="row" style="gap:10px;align-items:flex-end;flex-wrap:nowrap">
+      <div class="field" style="flex:1;min-width:0;margin:0"><label for="pf-from">From</label><input class="input" type="date" id="pf-from" value="${S.pFrom}"></div>
+      <div class="field" style="flex:1;min-width:0;margin:0"><label for="pf-to">To</label><input class="input" type="date" id="pf-to" value="${S.pTo}"></div>
+    </div>${(()=>{ const [a,b]=monthDefault(); return (S.pFrom!==a||S.pTo!==b)?`<button class="btn small ghost" data-act="pfReset" style="margin-top:8px">Back to this month</button>`:""; })()}</div>`;
+}
+/* a salesman's Profit page: his commission, job by job */
+function myCommissionView(){
+  const {range, label} = profitRange(), me=myEmail(), r=commissionFor({ownerEmail:me});
+  const mine=Object.values(S.jobs).filter(j=>String(j.ownerEmail||"").toLowerCase()===me && j.trade!==INBOX);
+  const closed=mine.filter(j=>!j.lost && isClosed(j) && inRange(j.closedAt||j.updatedAt, range)).sort((a,b)=>(b.closedAt||0)-(a.closedAt||0));
+  const open=mine.filter(j=>!j.lost && !isClosed(j));
+  const per=closed.reduce((a,j)=>{ const c=calc(j); a.comm+=c.comm; a.sales+=c.contract; return a; },{comm:0,sales:0});
+  const t=commTotals(mine);
+  const row=j=>{ const c=calc(j), pd=commPaid(j); return `<div class="li" data-act="open" data-id="${esc(j.id)}" style="cursor:pointer;align-items:flex-start">
+    <div class="grow"><div class="t">${esc(j.name||"No name")}</div>
+      <div class="s">${j.closedAt?"Closed "+fdate(j.closedAt)+" · ":""}Contract ${money(c.contract)}${can("money")?" · expenses "+money(c.expenses)+" · profit "+money(c.profit):""}</div>
+      <div class="s">${c.commPct}% of ${c.commBasis==="contract"?"contract":"profit"}</div></div>
+    <div style="text-align:right"><b class="num">${money(c.comm,1)}</b><div class="s small ${pd>=c.comm&&c.comm>0?"":"muted"}">${!isClosed(j)?"when complete":pd>=c.comm&&c.comm>0?"✓ paid":pd>0?money(pd,1)+" paid":"not paid yet"}</div></div></div>`; };
+  return `<div class="stack">
+    ${profitRangeBox()}
+    <div class="phero">
+      <div><div class="label" style="color:var(--bar-muted)">Your commission · ${esc(label)}</div><div class="v num">${money(per.comm)}</div>
+      <div class="small" style="color:var(--bar-muted)">${r&&r.pct?"Your rate: "+esc(rateText(r)):"Gabriel hasn't set your commission yet"}</div></div>
+      <div class="kv num"><div><span>Jobs closed</span><b>${closed.length}</b></div><div><span>Sales</span><b>${money(per.sales)}</b></div><div><span>Expected (open jobs)</span><b>${money(t.pipe)}</b></div></div>
+    </div>
+    <div class="panel stack"><h3 class="sec">All time</h3><div class="list num">
+      <div class="li"><div class="grow">Earned (closed jobs)</div><b>${money(t.earned,1)}</b></div>
+      <div class="li"><div class="grow">Paid to you</div><b>${money(t.paid,1)}</b></div>
+      <div class="li"><div class="grow"><b>Still owed to you</b></div><b>${money(t.owed,1)}</b></div>
+      <div class="li"><div class="grow">Expected on ${t.open} open job${t.open===1?"":"s"}</div><b>${money(t.pipe,1)}</b></div></div></div>
+    <div class="panel stack" style="gap:4px"><h3 class="sec">Closed · ${esc(label)} <span class="r small muted" style="font-family:var(--f-body);letter-spacing:0;text-transform:none;font-weight:400">${closed.length}</span></h3>
+      ${closed.length?`<div class="list">${closed.map(row).join("")}</div>`:`<p class="small muted" style="margin:0">No jobs closed in this period.</p>`}</div>
+    ${open.length?`<details class="panel"><summary class="sec" style="cursor:pointer">Open jobs · expected ${money(t.pipe)}</summary><div class="list" style="margin-top:8px">${open.sort((a,b)=>n(b.contract)-n(a.contract)).map(row).join("")}</div></details>`:""}
+    <p class="small muted" style="margin:0">Commission is earned when a job reaches ${esc(CLOSED.roofing)}.${r&&r.basis!=="contract"?" Profit is the contract price minus the job's expenses, so it can change until the job is done.":""}</p>
+  </div>`;
+}
+/* Gabriel's Profit page: each salesman's commission */
+function commissionSection(range, label){
+  if(S.mode!=="owner") return "";
+  const reps=(S.employees||Object.values(S.rates||{})).filter(e=>e.perms&&e.perms.own && e.active!==false);
+  if(!reps.length) return "";
+  const rows=reps.map(e=>{ const em=String(e.email).toLowerCase(), jobs=Object.values(S.jobs).filter(j=>String(j.ownerEmail||"").toLowerCase()===em);
+    const inP=jobs.filter(j=>!j.lost && isClosed(j) && inRange(j.closedAt||j.updatedAt, range)).reduce((a,j)=>{ a.c+=calc(j).comm; a.n++; return a; },{c:0,n:0});
+    return {e, t:commTotals(jobs), inP}; });
+  const sum=rows.reduce((a,r)=>{ a.p+=r.inP.c; a.owed+=r.t.owed; return a; },{p:0,owed:0});
+  return `<div class="panel stack"><h3 class="sec">Salesman commissions · ${esc(label)}</h3>
+    <div class="list">${rows.map(({e,t,inP})=>`<div class="li" style="align-items:flex-start"><div class="grow">
+        <div class="t">${esc(e.name||e.email)} <span class="tag">${esc(rateText({pct:n(e.commission_pct), basis:e.commission_basis}))}</span></div>
+        <div class="s">${inP.n} job${inP.n===1?"":"s"} closed in this period</div>
+        <div class="s">All time: earned ${money(t.earned)} · paid ${money(t.paid)} · <b>owed ${money(t.owed)}</b> · ${money(t.pipe)} expected on ${t.open} open</div></div>
+      <b class="num">${money(inP.c)}</b></div>`).join("")}</div>
+    <div class="tot num"><span>Commissions this period</span><span>${money(sum.p)}</span></div>
+    <div class="tot num"><span>Still owed to salesmen (all time)</span><span>${money(sum.owed)}</span></div>
+    <p class="small muted" style="margin:0">Set each rate in Settings → Employees. Record what you pay on the job's Money tab.</p>
+  </div>`;
+}
 function profitView(){
+  if(isSalesman()) return myCommissionView();
+  if(S.mode==="owner") loadEmployees();
   const {range, label} = profitRange();
   const all = pipeJobs();
   const closed = all.filter(j=>!j.lost && isClosed(j) && inRange(j.closedAt||j.updatedAt, range));
   const open = all.filter(j=>!j.lost && !isClosed(j) && j.trade!==INBOX);
-  const tot = closed.reduce((a,j)=>{ const c=calc(j); a.rev+=c.contract; a.exp+=c.expenses; a.cut+=c.cut; a.net+=c.net; return a; },{rev:0,exp:0,cut:0,net:0});
+  const tot = closed.reduce((a,j)=>{ const c=calc(j); a.rev+=c.contract; a.exp+=c.expenses; a.cut+=c.cut; a.comm+=c.comm; a.net+=c.net; return a; },{rev:0,exp:0,cut:0,comm:0,net:0});
   const byTrade = TRADES.map(([k,l])=>({l, v: closed.filter(j=>j.trade===k).reduce((a,j)=>a+calc(j).net,0), c: closed.filter(j=>j.trade===k).length}));
   const maxT = Math.max(1, ...byTrade.map(t=>Math.abs(t.v)));
   const pipe = open.reduce((a,j)=>{ const c=calc(j); a.contract+=c.contract; a.net+=c.net; return a; },{contract:0,net:0});
@@ -1850,11 +1936,12 @@ function profitView(){
     <div class="phero">
       <div><div class="label" style="color:var(--bar-muted)">You kept · ${esc(label)}</div><div class="v num">${money(tot.net)}</div>
       <div class="small" style="color:var(--bar-muted)">${closed.length} closed job${closed.length===1?"":"s"}</div></div>
-      <div class="kv num" ${tot.cut?"":'style="grid-template-columns:repeat(2,1fr)"'}><div><span>Revenue</span><b>${money(tot.rev)}</b></div><div><span>Expenses</span><b>${money(tot.exp)}</b></div>${tot.cut?`<div><span>${S.settings.partners.length>1?"Partner share":"Tony's share"}</span><b>${money(tot.cut)}</b></div>`:""}</div>
+      <div class="kv num" ${tot.cut||tot.comm?"":'style="grid-template-columns:repeat(2,1fr)"'}${tot.cut&&tot.comm?' style="grid-template-columns:repeat(2,1fr)"':""}><div><span>Revenue</span><b>${money(tot.rev)}</b></div><div><span>Expenses</span><b>${money(tot.exp)}</b></div>${tot.cut?`<div><span>${S.settings.partners.length>1?"Partner share":"Tony's share"}</span><b>${money(tot.cut)}</b></div>`:""}${tot.comm?`<div><span>Commissions</span><b>${money(tot.comm)}</b></div>`:""}</div>
     </div>
     <div class="panel stack"><h3 class="sec">By trade</h3>
       <div class="bars">${byTrade.map(t=>`<div class="bar"><div class="top2"><span>${t.l} <span class="muted small">${t.c} job${t.c===1?"":"s"}</span></span><b class="num">${money(t.v)}</b></div><div class="track"><div class="fill ${t.v<0?"negf":""}" style="width:${Math.round(Math.abs(t.v)/maxT*100)}%"></div></div></div>`).join("")}</div>
     </div>
+    ${commissionSection(range, label)}
     ${leadSourceSection(range, label)}
     ${partners.length?`<div class="panel stack"><h3 class="sec">Partner share · ${esc(label)}</h3><div class="list">${partners.map(x=>`<div class="li"><div class="grow t">${esc(x.p.name)}</div><b class="num">${money(x.v)}</b></div>`).join("")}</div></div>`:""}
     ${(()=>{ const tj=Object.values(S.jobs).filter(j=>(partnerFor(j)||{}).id==="tony"); if(!tj.length || S.mode!=="owner") return ""; const t=partnerTotals(tj);
@@ -1954,7 +2041,7 @@ function employeeSettings(){
     <p class="small muted" style="margin:0">App version ${APP_VERSION}</p></div>`;
 }
 function employeesPanel(){
-  if(S.employees===undefined || S.employees===null){ if(!S.empLoading){ S.empLoading=true; sb.from("employees").select("*").order("name").then(({data,error})=>{ S.empLoading=false; S.employees=error?[]:(data||[]); S.empErr=error?error.message:""; const box=$("#empBox"); if(box) box.innerHTML=employeesList(); }); } return `<div id="empBox"><p class="small muted" style="margin:0">Loading…</p></div>`; }
+  if(S.employees===undefined || S.employees===null){ if(!S.empLoading){ S.empLoading=true; sb.from("employees").select("*").order("name").then(({data,error})=>{ S.empLoading=false; S.employees=error?[]:(data||[]); S.empErr=error?error.message:""; keepRates(); const box=$("#empBox"); if(box) box.innerHTML=employeesList(); }); } return `<div id="empBox"><p class="small muted" style="margin:0">Loading…</p></div>`; }
   return `<div id="empBox">${employeesList()}</div>`;
 }
 /* owner: which logins have notifications on, and on how many phones (push_phones) */
@@ -1967,7 +2054,7 @@ const phoneTag = email => { const m=pushPhones(); if(!m) return ""; const n=m[St
 function employeesList(){
   if(S.empErr) return `<p class="small muted" style="margin:0">Employees aren't set up yet. Paste employees-setup.sql in Supabase → SQL Editor first.</p>`;
   const list=S.employees||[];
-  return `${list.length?`<div class="list">${list.map(e=>`<div class="li"><div class="grow"><div class="t">${esc(e.name||e.email)} ${e.perms&&e.perms.own?`<span class="tag">Salesman</span>`:""} ${e.active?"":`<span class="tag bad">Off</span>`} ${phoneTag(e.email)}</div>
+  return `${list.length?`<div class="list">${list.map(e=>`<div class="li"><div class="grow"><div class="t">${esc(e.name||e.email)} ${e.perms&&e.perms.own?`<span class="tag">Salesman</span>`:""} ${e.active?"":`<span class="tag bad">Off</span>`} ${phoneTag(e.email)}${e.perms&&e.perms.own&&e.commission_pct?` <span class="tag">💵 ${n(e.commission_pct)}% of ${e.commission_basis==="contract"?"contract":"profit"}</span>`:""}</div>
     <div class="s">${esc(e.email)} · ${PERMS.filter(p=>e.perms&&e.perms[p[0]]).length} of ${PERMS.length} permissions</div></div><button class="btn small" data-act="editEmployee" data-id="${esc(e.email)}">Edit</button></div>`).join("")}</div>`:`<p class="small muted" style="margin:0">No employees yet.</p>`}
     <button class="btn" data-act="editEmployee" data-id="">+ Add employee</button>`;
 }
@@ -1981,6 +2068,13 @@ function editEmployee(email){
     <div class="field"><span class="label" style="font-size:12px">What they can do</span>
       <div class="list" id="em-perms">${PERMS.map(([k,l])=>`<label class="li" style="cursor:pointer;gap:12px"><input type="checkbox" data-perm="${k}" ${perms[k]?"checked":""} style="width:22px;height:22px;accent-color:var(--red)"><span class="grow">${esc(l)}</span></label>`).join("")}</div></div>
     <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="em-active" ${e.active?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Login turned on</span></label>
+    <div class="panel stack" style="gap:8px;padding:12px"><span class="label" style="font-size:12px">Commission</span>
+      <div class="grid2">
+        <div class="field"><label for="em-comm">Percent</label><input class="input num" id="em-comm" type="number" inputmode="decimal" min="0" max="100" step="0.5" value="${e.commission_pct??""}" placeholder="None"></div>
+        <div class="field"><label for="em-commb">Of</label><select class="input" id="em-commb"><option value="profit" ${e.commission_basis!=="contract"?"selected":""}>Profit (contract minus expenses)</option><option value="contract" ${e.commission_basis==="contract"?"selected":""}>Contract price</option></select></div>
+      </div>
+      <p class="small muted" style="margin:0">On the leads they're the salesman on. They earn it when a job is complete, and see it on their Profit page. You can use a different rate on any one job (Money tab).</p>
+    </div>
     <div class="panel stack" style="gap:8px;padding:12px">
       <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="em-cal" ${e.cal_on?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Put the appointments on their leads on their Google Calendar</span></label>
       <div class="field"><label for="em-calid">Their Google Calendar (Gmail address)</label><input class="input" id="em-calid" type="email" value="${esc(e.cal_id||"")}" placeholder="Same as their login email"></div>
@@ -1995,10 +2089,10 @@ function editEmployee(email){
       if(email===OWNER_EMAIL){ toast("That's your own login"); return; }
       const p={}; box.querySelectorAll("[data-perm]").forEach(c=>{ if(c.checked) p[c.dataset.perm]=true; });
       if(!["b_roofing","b_granite","b_other"].some(k=>p[k])){ toast("Pick at least one board"); return; }
-      const rowE={email, name, perms:p, active:box.querySelector("#em-active").checked, cal_on:box.querySelector("#em-cal").checked, cal_id:box.querySelector("#em-calid").value.trim().toLowerCase()||null,notify_topic:e.notify_topic||("rh-e-"+Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>b.toString(36).padStart(2,"0")).join("").slice(0,16)), updated_at:new Date().toISOString()};
+      const rowE={email, name, perms:p, active:box.querySelector("#em-active").checked, cal_on:box.querySelector("#em-cal").checked, commission_pct:box.querySelector("#em-comm").value===""?null:Math.min(100,Math.max(0,n(box.querySelector("#em-comm").value))), commission_basis:box.querySelector("#em-commb").value, cal_id:box.querySelector("#em-calid").value.trim().toLowerCase()||null,notify_topic:e.notify_topic||("rh-e-"+Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>b.toString(36).padStart(2,"0")).join("").slice(0,16)), updated_at:new Date().toISOString()};
       let {error}=await sb.from("employees").upsert(rowE);
       /* before notifications-setup.sql there are no calendar columns: save the rest */
-      if(error && /cal_(on|id)/.test(error.message||"")){ delete rowE.cal_on; delete rowE.cal_id; ({error}=await sb.from("employees").upsert(rowE)); }
+      if(error && /cal_(on|id)|commission_/.test(error.message||"")){ delete rowE.cal_on; delete rowE.cal_id; delete rowE.commission_pct; delete rowE.commission_basis; ({error}=await sb.from("employees").upsert(rowE)); }
       if(error){ toast("Didn't save: "+error.message); return; }
       S.employees=null; closeModal(); toast("Employee saved"); render();
     });
@@ -2186,8 +2280,9 @@ function jobMoney(j,c){
       <div class="li"><div class="grow">Contract</div><b>${money(c.contract,1)}</b></div>
       <div class="li"><div class="grow">Expenses</div><b>- ${money(c.expenses,1)}</b></div>
       <div class="li"><div class="grow">Profit</div><b>${money(c.profit,1)}</b></div>
-      ${c.partner?`<div class="li"><div class="grow">${esc(p?p.name:"Partner")} share <span class="muted small">${c.pct}% of ${c.basis==="contract"?"contract":"profit"}</span></div><b>- ${money(c.cut,1)}</b></div>
-      <div class="li"><div class="grow"><b>You keep</b></div><b>${money(c.net,1)}</b></div>`:""}
+      ${c.partner?`<div class="li"><div class="grow">${esc(p?p.name:"Partner")} share <span class="muted small">${c.pct}% of ${c.basis==="contract"?"contract":"profit"}</span></div><b>- ${money(c.cut,1)}</b></div>`:""}
+      ${c.rep&&c.comm?`<div class="li"><div class="grow">${S.mode==="owner"?esc(c.rep.name)+"'s commission":"Your commission"} <span class="muted small">${c.commPct}% of ${c.commBasis==="contract"?"contract":"profit"}</span></div><b>${S.mode==="owner"?"- ":""}${money(c.comm,1)}</b></div>`:""}
+      ${S.mode==="owner"&&(c.partner||c.comm)?`<div class="li"><div class="grow"><b>You keep</b></div><b>${money(c.net,1)}</b></div>`:""}
     </div>
   </div>
   ${c.partner&&S.mode==="owner"?`<div class="panel stack"><h3 class="sec">Split for this job</h3>
@@ -2205,6 +2300,21 @@ function jobMoney(j,c){
     </div>
     <button class="btn" data-act="addPayout">+ Record payout to ${esc(p?p.name:"partner")}</button>
     </div>`:""}
+  ${c.rep?`<div class="panel stack"><h3 class="sec">${S.mode==="owner"?"Commission · "+esc(c.rep.name):"Your commission"}</h3>
+    ${S.mode==="owner"?`<p class="small muted" style="margin:0">Leave blank to use ${esc(c.rep.name)}'s rate (${esc(rateText(c.rep))}). Set it in Settings → Employees.</p>
+    <div class="grid2">
+      <div class="field"><label for="f-commPct">Commission %</label><input class="input num" id="f-commPct" data-field="commPct" type="number" inputmode="decimal" min="0" max="100" step="0.5" value="${j.commPct??""}" placeholder="Default"></div>
+      <div class="field"><label for="f-commBasis">Of</label>${sel("commBasis",[["","Default"],["profit","Profit"],["contract","Contract price"]],j.commBasis||"")}</div>
+    </div>`:`<p class="small muted" style="margin:0">${c.commPct}% of ${c.commBasis==="contract"?"the contract price":"profit (contract minus expenses)"}. You earn it when the job is ${esc(stageLabel(j.trade, CLOSED[j.trade]))}.</p>`}
+    <div class="list num">
+      <div class="li"><div class="grow">Commission${isClosed(j)&&!j.lost?"":" (when complete)"}</div><b>${money(c.comm,1)}</b></div>
+      <div class="li"><div class="grow">Paid${S.mode==="owner"?" to "+esc(c.rep.name):" to you"}</div><b>${money(commPaid(j),1)}</b></div>
+      ${(j.commPayouts||[]).map(x=>`<div class="li small"><div class="grow muted">${fdate(x.date)}${x.note?" · "+esc(x.note):""}</div><span class="muted">${money(n(x.amount),1)}</span>
+        ${S.isOwner?`<button class="btn small ghost danger" data-act="delItem" data-list="commPayouts" data-item="${esc(x.id)}" aria-label="Delete commission payment">✕</button>`:""}</div>`).join("")}
+      <div class="tot"><span>Still owed</span><span>${money(Math.max(0, (isClosed(j)&&!j.lost?c.comm:0)-commPaid(j)),1)}</span></div>
+    </div>
+    ${S.mode==="owner"?`<button class="btn" data-act="addCommPay">+ Record commission paid to ${esc(c.rep.name)}</button>`:""}
+  </div>`:""}
   <div class="panel stack">
     <h3 class="sec">Expenses & receipts <span class="r num" style="font-family:var(--f-body);letter-spacing:0">${money(c.expenses,1)}</span></h3>
     ${can("expenses")?`<button class="btn primary block" data-act="addExpense">+ Add expense</button>`:""}
@@ -2886,6 +2996,23 @@ const ACT = {
   toggleSigned:()=>{ const id=S.openJob, j=S.jobs[id]; if(!j) return; const on=!j.signedAt;
     mutateJob(id, x=>{ x.signedAt = on ? Date.now() : null; x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"stage",text:on?"Contingency signed":"Contingency signed mark removed"}); if(on){ x.lastContact=Date.now(); x.attnAck=Math.max(x.attnAck||0, ageLevel(x)); } });
     toast(on?"Marked signed":"Signed mark removed"); },
+  addCommPay:()=>{
+    const id=S.openJob, j=S.jobs[id]; if(!j) return; const c=calc(j); if(!c.rep) return;
+    const due=Math.max(0, c.comm-commPaid(j));
+    openModal(`<h2>Commission paid to ${esc(c.rep.name)}</h2>
+      <p class="muted" style="margin:0">Commission ${money(c.comm,1)} · already paid ${money(commPaid(j),1)}</p>
+      <div class="field"><label for="cp-amt">Amount paid</label><input class="input num" id="cp-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${due.toFixed(2)}"></div>
+      <div class="grid2"><div class="field"><label for="cp-date">Date</label><input class="input" id="cp-date" type="date" value="${today()}" data-nofocus="1"></div>
+      <div class="field"><label for="cp-note">Note (e.g. Zelle, check #)</label><input class="input" id="cp-note" data-nofocus="1"></div></div>
+      <div class="row"><button class="btn primary" id="cp-save">Save</button><button class="btn ghost" data-act="closeModal">Cancel</button></div>`, box=>{
+      box.querySelector("#cp-save").addEventListener("click", ()=>{
+        const amt=n(box.querySelector("#cp-amt").value); if(!(amt>0)){ toast("Type the amount paid"); return; }
+        const item={id:rid(), amount:amt, date:dateVal(box.querySelector("#cp-date").value), note:box.querySelector("#cp-note").value.trim()};
+        mutateJob(id, x=>{ x.commPayouts=x.commPayouts||[]; x.commPayouts.push(item); x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Commission paid to ${c.rep.name}: ${money(amt,1)}${item.note?" ("+item.note+")":""}`}); });
+        closeModal(); toast("Commission payment saved");
+      });
+    });
+  },
   addPayout:()=>{
     const id=S.openJob, j=S.jobs[id]; if(!j) return; const c=calc(j), who=(c.partner||{}).name||"partner";
     openModal(`<h2>Record payout to ${esc(who)}</h2>
@@ -2939,10 +3066,10 @@ const ACT = {
     mutateJob(id, x=>{ x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"note",text}); x.lastContact=Date.now(); x.attnAck=Math.max(x.attnAck||0, ageLevel(x)); });
   },
   delItem:b=>{
-    const needL={expenses:"expenses",payments:"payments",notes:"edit",docs:"files",partnerPayouts:"owner",subs:"edit"}[b.dataset.list]||"edit";
+    const needL={expenses:"expenses",payments:"payments",notes:"edit",docs:"files",partnerPayouts:"owner",commPayouts:"owner",subs:"edit"}[b.dataset.list]||"edit";
     if(!(needL==="owner"?S.mode==="owner":can(needL) || can("delete")) || !canDelete()){ toast("You don't have access to that"); return; }
     const id=S.openJob, list=b.dataset.list, item=b.dataset.item;
-    const labels={expenses:"expense",payments:"payment",notes:"note",docs:"document",partnerPayouts:"payout",subs:"sub from this job"};
+    const labels={expenses:"expense",payments:"payment",notes:"note",docs:"document",partnerPayouts:"payout",commPayouts:"commission payment",subs:"sub from this job"};
     confirmBox("Delete "+labels[list]+"?", "This can't be undone. Any copy already in Google Drive stays there.", "Delete", async ()=>{
       await removeItem(id, list, item);
       toast("Deleted");
@@ -2970,7 +3097,7 @@ const ACT = {
   pushNudgeOff:()=>{ try{ localStorage.setItem("rh-push-nudge-off","1"); }catch(e){} render(); },
 };
 const NEED = {approveDel:"owner", denyDel:"edit", stage:"edit", nextStage:"edit", convertBoard:"edit", scanContract:"files", toggleSigned:"edit", toggleBuilt:"edit", setPath:"edit", ackAttn:"edit", addNote:"edit", logCall:"edit", logEmail:"edit",
-  reopen:"edit", addPayPhoto:"payments", addPayment:"payments", makeReceipt:"payments", addExpense:"expenses", estToContract:"money", addPayout:"owner", editPartner:"owner",
+  reopen:"edit", addPayPhoto:"payments", addPayment:"payments", makeReceipt:"payments", addExpense:"expenses", estToContract:"money", addCommPay:"owner", addPayout:"owner", editPartner:"owner",
   backupJson:"owner", backupCsv:"owner", editEmployee:"owner", editContact:"owner", subProfile:"owner", quickAdd:"addLeads",
   assignLead:"edit", rejectLead:"owner", editLeadCo:"owner", approveItemDel:"owner", denyItemDel:"owner"};
 document.addEventListener("click", e=>{
@@ -3017,6 +3144,7 @@ document.addEventListener("change", e=>{
   if(f==="contract") v = v==="" ? null : n(v);
   if(f==="appointmentAt") v = v ? new Date(v).getTime() : null;
   if(f==="splitPct") v = v==="" ? null : Math.min(100, Math.max(0, n(v)));
+  if(f==="commPct") v = v==="" ? null : Math.min(100, Math.max(0, n(v)));
   const id=S.openJob;
   mutateJob(id, x=>{
     x[f]=v;

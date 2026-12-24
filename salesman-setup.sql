@@ -53,6 +53,10 @@ create policy "employee deletes files" on storage.objects
   for delete to authenticated using (bucket_id = 'files' and public.emp_can('delete') and exists (
     select 1 from public.jobs j where j.id = split_part(storage.objects.name, '/', 1) and public.emp_sees_job(j.trade, j.data)));
 
+-- Each salesman's commission, set by Gabriel: a percent of profit (contract minus expenses) or of the contract price.
+alter table public.employees add column if not exists commission_pct numeric;
+alter table public.employees add column if not exists commission_basis text not null default 'profit';
+
 -- People a lead can be given to (salesmen), for the owner and anyone with "Assign or reassign leads".
 create or replace function public.assignable_people()
 returns table (email text, name text) language sql stable security definer set search_path = public as $$

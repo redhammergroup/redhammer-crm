@@ -52,6 +52,12 @@ begin
      or (d->'splitBasis') is distinct from (o->'splitBasis') then
     raise exception 'Only the owner can change partner splits or payouts';
   end if;
+  -- a salesman's commission on this job (a different rate, payments to him) is Gabriel's to set
+  if (d->'commPct') is distinct from (o->'commPct')
+     or (d->'commBasis') is distinct from (o->'commBasis')
+     or (d->'commPayouts') is distinct from (o->'commPayouts') then
+    raise exception 'Only the owner can change commission';
+  end if;
 
   -- deleting anything on the job needs "Delete anything"; otherwise they send a request
   if not public.emp_can('delete') and (
