@@ -28,7 +28,7 @@ declare
   o jsonb := old.data;
   d jsonb := new.data;
   own_keys text[] := array['contract','payments','expenses','docs','partnerPayouts','splitPct','splitBasis',
-                           'notes','reminders','workDesc','updatedAt','alarmFor','stage','lost','trade','delRequests'];
+                           'notes','reminders','workDesc','updatedAt','alarmFor','stage','lost','trade','delRequests','ownerEmail'];
 begin
   if public.is_owner() or public.my_emp_perms() is null then
     return new;
@@ -37,8 +37,15 @@ begin
   if new.id is distinct from old.id or new.partner_id is distinct from old.partner_id then
     raise exception 'Only the owner can change that';
   end if;
+  -- who the lead belongs to: needs "Assign or reassign leads", and has to be an active employee (or nobody = Gabriel)
   if (d->'ownerEmail') is distinct from (o->'ownerEmail') then
-    raise exception 'Only the owner can change which salesman a lead belongs to';
+    if not public.emp_can('assign') then
+      raise exception 'You need Assign or reassign leads access to change who a lead belongs to';
+    end if;
+    if coalesce(d->>'ownerEmail', '') <> '' and not exists (select 1 from public.employees e
+        where lower(e.email) = lower(d->>'ownerEmail') and e.active) then
+      raise exception 'That person isn''t an active employee';
+    end if;
   end if;
   if (d->'partnerPayouts') is distinct from (o->'partnerPayouts')
      or (d->'splitPct') is distinct from (o->'splitPct')

@@ -14,6 +14,8 @@ create table if not exists public.lead_companies (
   updated_at timestamptz not null default now()
 );
 alter table public.lead_companies enable row level security;
+-- leads from this company drop into New Leads already belonging to this salesman (empty = Gabriel)
+alter table public.lead_companies add column if not exists rep_email text;
 
 drop policy if exists "owner full access" on public.lead_companies;
 create policy "owner full access" on public.lead_companies
@@ -64,7 +66,7 @@ begin
     'appointmentAt', appt, 'alarmFor', null,
     'source', co.name, 'sourceOther', '', 'leadCo', co.id, 'submittedBy', co.name,
     'partnerId', '', 'splitPct', null, 'splitBasis', '', 'contract', null, 'carrier', '', 'claimNo', '', 'jobType', '',
-    'lost', false, 'lostReason', '', 'lostAt', null, 'ownerEmail', '',
+    'lost', false, 'lostReason', '', 'lostAt', null, 'ownerEmail', lower(coalesce(co.rep_email, '')),
     'createdAt', now_ms, 'updatedAt', now_ms, 'lastContact', null, 'closedAt', null, 'driveFolderId', null,
     'notes', jsonb_build_array(jsonb_build_object('id', jid || 'n', 't', now_ms, 'kind', 'note',
       'text', 'Sent by ' || co.name || case when note <> '' then E'\n' || note else '' end)),
@@ -90,7 +92,8 @@ as $$
     case when (j.data->>'appointmentAt') ~ '^[0-9]+$' then (j.data->>'appointmentAt')::bigint end,
     coalesce(case when (j.data->>'createdAt') ~ '^[0-9]+$' then (j.data->>'createdAt')::bigint end,
              (extract(epoch from j.created_at) * 1000)::bigint),
-    case when j.trade <> 'inbox' then 'assigned' when j.lost then 'rejected' else 'new' end,
+    case when j.lost and j.trade = 'inbox' then 'rejected'
+         when j.trade <> 'inbox' or coalesce(j.data->>'ownerEmail', '') <> '' then 'assigned' else 'new' end,
     case when j.trade = 'inbox' and j.lost then j.data->>'lostReason' end,
     case when (j.data->>'assignedAt') ~ '^[0-9]+$' then (j.data->>'assignedAt')::bigint end
   from public.jobs j

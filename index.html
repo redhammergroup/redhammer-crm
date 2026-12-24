@@ -112,9 +112,6 @@ main{padding:14px 16px calc(90px + env(safe-area-inset-bottom,0px))}
 .pipebar{display:flex;align-items:center;gap:10px;margin:0 0 10px}
 .pipebar label{font-family:var(--f-display);font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:13px;color:var(--muted)}
 .pipebar select{flex:1;max-width:340px}
-.pipetabs{display:flex;gap:6px;overflow-x:auto;margin:0 0 10px;padding-bottom:2px;-webkit-overflow-scrolling:touch}
-.pipetabs .chip{flex:none;white-space:nowrap}
-.pipetabs .chip .ct{margin-left:6px;font-size:12px;opacity:.75}
 .col.hotcol .colhead h2,.col.hotcol .colhead .ct{color:var(--a30)}
 .scanpages{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
 .scanpages figure{margin:0;position:relative;background:var(--sunk);border-radius:8px;overflow:hidden;aspect-ratio:3/4}
@@ -370,7 +367,7 @@ const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Mine tab; notifications only for my own leads";
+const APP_VERSION = "Dec 24 · Assign or reassign any lead; New Leads for a salesman";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -558,6 +555,7 @@ const PERMS = [
   ["money","See money (prices, expenses, profit, payments)"],["expenses","Add expenses & receipt photos"],
   ["payments","Record customer payments & make receipts"],["files","View & upload documents"],
   ["lost","See Lost Leads"],["profit","See Profit reports"],["delete","Delete anything (leads, estimates, files, expenses, payments, notes). Without this, they send you a delete request."],
+  ["assign","Assign or reassign leads to people (any lead they can see, including New Leads)"],
   ["own","Only sees their own leads (salesman pipeline). Delete requests come to you."]];
 const PRESETS = {Crew:{b_roofing:1,expenses:1,files:1}, Office:{b_roofing:1,b_other:1,addLeads:1,edit:1,money:1,expenses:1,payments:1,files:1,lost:1},
   Salesman:{b_roofing:1,b_other:1,addLeads:1,edit:1,money:1,expenses:1,payments:1,files:1,lost:1,profit:1,own:1},
@@ -1107,7 +1105,7 @@ function renderTop(){
   const waiting=inboxWaiting().length;
   $("#top").innerHTML = `
     <div class="brand"><div class="mark" aria-hidden="true"></div><h1>Red Hammer <span>${S.mode==="employee"?esc((S.me&&S.me.name)||"CRM"):"CRM"}</span></h1><div class="sync">${syncBadge()}</div></div>
-    ${S.view==="board" || S.view==="inbox" ? `<div class="trades" role="group" aria-label="Trade">${myTrades().map(([k,l])=>{ const c=pipeJobs().filter(j=>j.trade===k&&needsAttn(j)).length; return `<button data-act="trade" data-v="${k}" aria-pressed="${S.view==="board"&&S.trade===k}">${l}${c?`<span class="tbadge" aria-label="${c} need attention">${c}</span>`:""}</button>`; }).join("")}${S.mode==="owner"?`<button data-act="view" data-v="inbox" aria-pressed="${S.view==="inbox"}">New Leads${waiting?`<span class="tbadge" aria-label="${waiting} waiting">${waiting}</span>`:""}</button>`:""}</div>`
+    ${S.view==="board" || S.view==="inbox" ? `<div class="trades" role="group" aria-label="Trade">${myTrades().map(([k,l])=>{ const c=pipeJobs().filter(j=>j.trade===k&&needsAttn(j)).length; return `<button data-act="trade" data-v="${k}" aria-pressed="${S.view==="board"&&S.trade===k}">${l}${c?`<span class="tbadge" aria-label="${c} need attention">${c}</span>`:""}</button>`; }).join("")}${S.mode==="owner" || (S.mode==="employee" && (waiting || S.view==="inbox"))?`<button data-act="view" data-v="inbox" aria-pressed="${S.view==="inbox"}">New Leads${waiting?`<span class="tbadge" aria-label="${waiting} waiting">${waiting}</span>`:""}</button>`:""}</div>`
       : `<h2 class="viewtitle">${titles[S.view]}</h2>`}`;
 }
 function renderNav(){
@@ -1132,7 +1130,7 @@ function renderMain(){
   else if(S.view==="lost") m.innerHTML = banner + lostView();
   else if(S.view==="reminders") m.innerHTML = banner + remindersView();
   else if(S.view==="profit") m.innerHTML = banner + profitView();
-  else if(S.view==="inbox" && S.mode==="owner") m.innerHTML = banner + inboxView();
+  else if(S.view==="inbox" && (S.mode==="owner" || S.mode==="employee")) m.innerHTML = banner + inboxView();
   else m.innerHTML = banner + settingsView();
 }
 
@@ -1417,9 +1415,10 @@ function boardView(){
   const reps=salesmen(), assigned=S.mode==="owner" && (reps.length || Object.values(S.jobs).some(j=>j.ownerEmail));
   if(S.mode==="owner" && S.pipeline && S.pipeline!=="__none" && Array.isArray(S.employees) && !reps.some(e=>String(e.email).toLowerCase()===S.pipeline) && !Object.values(S.jobs).some(j=>String(j.ownerEmail||"").toLowerCase()===S.pipeline)) S.pipeline="";
   const cnt=fn=>Object.values(S.jobs).filter(j=>!j.lost && j.trade!==INBOX && fn(j)).length;
-  /* whose leads: Mine (no salesman), Everyone, or one salesman. Remembered on this device. */
-  const tab=(v,l,c)=>`<button class="chip" data-act="pipe" data-v="${esc(v)}" aria-pressed="${S.pipeline===v}">${esc(l)}<span class="ct">${c}</span></button>`;
-  const pipeBar = assigned ? `<div class="pipetabs" role="group" aria-label="Whose leads">${tab("__none","Mine",cnt(j=>!j.ownerEmail))}${tab("","Everyone",cnt(()=>true))}${reps.map(e=>{ const em=String(e.email).toLowerCase(); return tab(em, e.name||e.email, cnt(j=>String(j.ownerEmail||"").toLowerCase()===em)); }).join("")}</div>` : "";
+  const pipeBar = assigned ? `<div class="pipebar"><label for="pipeSel">Pipeline</label><select class="input" id="pipeSel">
+      <option value="" ${!S.pipeline?"selected":""}>Everyone (${cnt(()=>true)})</option>
+      ${reps.map(e=>{ const em=String(e.email).toLowerCase(); return `<option value="${esc(em)}" ${S.pipeline===em?"selected":""}>${esc(e.name||e.email)} (${cnt(j=>String(j.ownerEmail||"").toLowerCase()===em)})</option>`; }).join("")}
+      <option value="__none" ${S.pipeline==="__none"?"selected":""}>Mine, no salesman (${cnt(j=>!j.ownerEmail)})</option></select></div>` : "";
   return `${pipeBar}<div class="searchbar"><input class="input" id="jobSearch" type="search" placeholder="Search name, phone, address, claim #" value="${esc(S.search||"")}" aria-label="Search customers" autocomplete="off"></div>
     <div id="boardArea">${boardArea()}</div>`;
 }
@@ -1514,20 +1513,20 @@ function loadLeadCos(){
 }
 function inboxView(){
   if(!S.ready && S.dbOk!==false) return `<div class="emptybox"><b>Loading your leads…</b></div>`;
-  loadLeadCos(); loadEmployees();
+  const own=S.mode==="owner"; if(own){ loadLeadCos(); loadEmployees(); }
   const list=inboxWaiting();
   const rejected=Object.values(S.jobs).filter(j=>j.trade===INBOX && j.lost).sort((a,b)=>(b.lostAt||0)-(a.lostAt||0)).slice(0,20);
   const per=S.inboxPeriod||"month", stats=leadCoStats();
   return `<div class="stack">
     ${list.length?`<div class="panel list">${list.map(j=>`<div class="li" style="align-items:flex-start;flex-wrap:wrap">
       <div class="grow" data-act="open" data-id="${esc(j.id)}" style="cursor:pointer;min-width:200px">
-        <div class="t">${esc(j.name||"No name")} ${j.submittedBy?`<span class="tag">${esc(j.submittedBy)}</span>`:""}${j.wants?` <span class="tag">${esc(tradeName(j.wants))}</span>`:""}</div>
+        <div class="t">${esc(j.name||"No name")} ${j.submittedBy?`<span class="tag">${esc(j.submittedBy)}</span>`:""}${j.wants?` <span class="tag">${esc(tradeName(j.wants))}</span>`:""}${j.ownerEmail?` <span class="tag ok">👤 ${esc(personName(j.ownerEmail))}</span>`:""}</div>
         <div class="s">Waiting ${esc(ago(j.createdAt))}${j.phone?" · "+esc(j.phone):""}${j.address?" · "+esc(j.address):""}</div>
         ${j.appointmentAt?`<div class="s">📅 ${esc(fdtLong(j.appointmentAt))}</div>`:""}
         ${j.faceNote?`<div class="s">📝 ${esc(j.faceNote)}</div>`:""}</div>
-      <div class="row" style="gap:6px"><button class="btn small primary" data-act="assignLead" data-id="${esc(j.id)}">Assign</button><button class="btn small" data-act="rejectLead" data-id="${esc(j.id)}">Not accepted</button></div></div>`).join("")}</div>`
-      :`<div class="emptybox"><b>No new leads waiting</b>Leads from your lead companies land here. Assign each one to a board, or mark it not accepted.</div>`}
-    <div class="panel stack"><h3 class="sec">Lead companies</h3>
+      <div class="row" style="gap:6px"><button class="btn small primary" data-act="assignLead" data-id="${esc(j.id)}">${own?"Assign":"Put on board"}</button>${own?`<button class="btn small" data-act="rejectLead" data-id="${esc(j.id)}">Not accepted</button>`:""}</div></div>`).join("")}</div>`
+      :`<div class="emptybox"><b>No new leads waiting</b>${own?"Leads from your lead companies land here. Assign each one to a board, or mark it not accepted.":"New leads given to you land here. Put each one on your board."}</div>`}
+    ${own?`<div class="panel stack"><h3 class="sec">Lead companies</h3>
       <div class="chips" role="group" aria-label="Period">${[["month","This month"],["lastmonth","Last month"],["year","This year"],["all","All time"]].map(([k,l])=>`<button class="chip" data-act="inboxPeriod" data-v="${k}" aria-pressed="${per===k}">${l}</button>`).join("")}</div>
       ${stats.length?`<div class="list">${stats.map(r=>{ const dec=r.asg+r.rej; return `<div class="li" style="align-items:flex-start"><div class="grow"><div class="t">${esc(r.name)}</div>
         <div class="s">${r.sent} sent · ${r.wait} waiting · ${r.asg} assigned · ${r.rej} not accepted</div>
@@ -1536,8 +1535,8 @@ function inboxView(){
         :`<p class="small muted" style="margin:0">${S.leadCoErr?"Lead companies aren't set up yet. Paste lead-companies.sql in Supabase → SQL Editor first.":"No lead companies yet. Add one in Settings → Lead companies."}</p>`}
       <p class="small muted" style="margin:0">Counts leads by the day they were sent. Signed or closed counts the contingency signed or the job reaching ${esc(CLOSED.roofing)}.</p>
       <button class="btn small" data-act="view" data-v="settings">Manage lead companies</button>
-    </div>
-    ${rejected.length?`<details class="panel"><summary class="sec" style="cursor:pointer">Recently not accepted · ${rejected.length}</summary><div class="list" style="margin-top:8px">${rejected.map(j=>`<div class="li">
+    </div>`:""}
+    ${own&&rejected.length?`<details class="panel"><summary class="sec" style="cursor:pointer">Recently not accepted · ${rejected.length}</summary><div class="list" style="margin-top:8px">${rejected.map(j=>`<div class="li">
       <div class="grow" data-act="open" data-id="${esc(j.id)}" style="cursor:pointer"><div class="t">${esc(j.name||"No name")} ${j.submittedBy?`<span class="tag">${esc(j.submittedBy)}</span>`:""}</div>
       <div class="s">${esc(j.lostReason||"")} · ${fdate(j.lostAt)}</div></div>
       <button class="btn small" data-act="reopen" data-id="${esc(j.id)}">Back to New Leads</button></div>`).join("")}</div></details>`:""}
@@ -1556,30 +1555,65 @@ function leadCoStats(){
   });
   return [...rows.values()].sort((a,b)=>b.sent-a.sent || a.name.localeCompare(b.name));
 }
+/* assigning: the owner, or an employee with "Assign or reassign leads"; the people are the active salesmen */
+const canAssign = () => S.mode==="owner" || (S.mode==="employee" && can("assign"));
+function assignPeople(){
+  if(S.mode==="owner") return salesmen().map(e=>[String(e.email).toLowerCase(), e.name||e.email]);
+  if(S.assignable===undefined){ S.assignable=null; sb.rpc("assignable_people").then(({data})=>{ S.assignable=(data||[]).map(r=>[r.email, r.name]); renderSoon(); }); }
+  return S.assignable||[];
+}
+function assignOpts(j){
+  const cur=String(j&&j.ownerEmail||"").toLowerCase(), list=[["", S.mode==="owner"?"Me (no salesman)":"Gabriel (no salesman)"], ...assignPeople()];
+  if(cur && !list.some(o=>o[0]===cur)) list.push([cur, personName(cur)]);
+  return list;
+}
+/* an employee handing a lead to someone: through the database (assign_lead), since he may not see it afterwards */
+async function assignTo(id, email){
+  const {error}=await sb.rpc("assign_lead", {p_job:id, p_email:email||""});
+  if(error){ toast("Didn't change: "+error.message); render(); return false; }
+  toast(email?`Given to ${personName(email)}`:"Back to Gabriel (no salesman)");
+  if(email && email!==myEmail() && isSalesman()){ S.openJob=null; render(); } /* it's off his screen now */
+  return true;
+}
 function assignLead(id){
   const j=S.jobs[id]; if(!j || j.trade!==INBOX) return;
-  const reps=salesmen();
-  openModal(`<h2>Assign lead</h2><p class="muted" style="margin:0">${esc(j.name||"")}${j.submittedBy?" · from "+esc(j.submittedBy):""}</p>
-    <div class="field"><span class="label" style="font-size:12px">Board</span><div class="chips">${TRADES.map(([k,l])=>`<button type="button" class="chip" data-pick="bd" data-v="${k}" aria-pressed="${k===(j.wants||"roofing")}">${esc(l)}</button>`).join("")}</div></div>
-    <div class="field"><label for="as-stage">Column</label><select class="input" id="as-stage"></select></div>
+  if(!(S.mode==="owner" || can("edit"))){ toast("You don't have access to that"); return; }
+  const boards=myTrades(), pickRep=canAssign(), cur=String(j.ownerEmail||"").toLowerCase();
+  const defBoard=boards.some(([k])=>k===j.wants) ? j.wants : (boards[0]||[])[0];
+  openModal(`<h2>${S.mode==="owner"?"Assign lead":"Put it on a board"}</h2><p class="muted" style="margin:0">${esc(j.name||"")}${j.submittedBy?" · from "+esc(j.submittedBy):""}</p>
+    <div class="field"><span class="label" style="font-size:12px">Where</span><div class="chips">${boards.map(([k,l])=>`<button type="button" class="chip" data-pick="bd" data-v="${k}" aria-pressed="${k===defBoard}">${esc(l)}</button>`).join("")}${pickRep?`<button type="button" class="chip" data-pick="bd" data-v="${INBOX}">Stay in New Leads</button>`:""}</div></div>
+    <div class="field" id="as-stageF"><label for="as-stage">Column</label><select class="input" id="as-stage"></select></div>
     <div class="field" id="as-typeF"><label for="as-type">Job type</label><select class="input" id="as-type"><option value="">Pick one</option>${JOB_TYPES.map(t=>`<option>${esc(t)}</option>`).join("")}</select></div>
-    ${reps.length?`<div class="field"><label for="as-rep">Salesman</label><select class="input" id="as-rep"><option value="">Not assigned</option>${reps.map(e=>`<option value="${esc(String(e.email).toLowerCase())}">${esc(e.name||e.email)}</option>`).join("")}</select></div>`:""}
-    <p class="small muted" style="margin:0">${j.submittedBy?esc(j.submittedBy)+" sees that it was assigned, and its face note. Nothing else.":""}</p>
-    <div class="row"><button class="btn primary" id="as-go">Assign</button><button class="btn ghost" data-act="closeModal">Cancel</button></div>`, box=>{
+    ${pickRep?`<div class="field"><label for="as-rep">Salesman</label><select class="input" id="as-rep">${assignOpts(j).map(([v,l])=>`<option value="${esc(v)}" ${v===cur?"selected":""}>${esc(l)}</option>`).join("")}</select></div>`:""}
+    <p class="small muted" style="margin:0" id="as-note">${j.submittedBy?esc(j.submittedBy)+" sees that it was assigned, and its face note. Nothing else.":""}</p>
+    <div class="row"><button class="btn primary" id="as-go">${S.mode==="owner"?"Assign":"Put on board"}</button><button class="btn ghost" data-act="closeModal">Cancel</button></div>`, box=>{
     chipsPick(box,"bd");
-    const fill=()=>{ const to=picked(box,"bd"), stages=colOrder(to), def=j.appointmentAt && to==="roofing" ? "Appointment" : "Lead";
-      box.querySelector("#as-stage").innerHTML=stages.map(st=>`<option value="${esc(st)}" ${st===def?"selected":""}>${esc(stageLabel(to,st))}</option>`).join("");
-      box.querySelector("#as-typeF").hidden = to!=="other"; };
+    const fill=()=>{ const to=picked(box,"bd"), stay=to===INBOX;
+      box.querySelector("#as-stageF").hidden=stay; box.querySelector("#as-typeF").hidden = stay || to!=="other";
+      box.querySelector("#as-note").textContent = stay ? "It stays in New Leads for that salesman to put on his board. He gets a notification." : (j.submittedBy?j.submittedBy+" sees that it was assigned, and its face note. Nothing else.":"");
+      if(stay) return;
+      const stages=colOrder(to), def=j.appointmentAt && to==="roofing" ? "Appointment" : "Lead";
+      box.querySelector("#as-stage").innerHTML=stages.map(st=>`<option value="${esc(st)}" ${st===def?"selected":""}>${esc(stageLabel(to,st))}</option>`).join(""); };
     box.querySelectorAll('[data-pick="bd"]').forEach(b=>b.addEventListener("click", fill)); fill();
     box.querySelector("#as-go").addEventListener("click", ()=>{
-      const to=picked(box,"bd"), st=box.querySelector("#as-stage").value, jt=box.querySelector("#as-type").value, rep=box.querySelector("#as-rep")?.value||"";
+      const to=picked(box,"bd"); if(!to){ toast("Pick where it goes"); return; }
+      const rp=pickRep ? box.querySelector("#as-rep").value : cur;
+      if(to===INBOX){
+        if(rp===cur){ toast("Pick who gets it"); return; }
+        if(S.mode==="employee"){ closeModal(); assignTo(id, rp); return; }
+        mutateJob(id, x=>{ x.ownerEmail=rp; x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:rp?`Given to ${personName(rp)} in New Leads`:"Taken back to Gabriel in New Leads"}); });
+        closeModal(); toast(rp?`Given to ${personName(rp)}. It stays in New Leads.`:"Back to you in New Leads"); return;
+      }
+      const st=box.querySelector("#as-stage").value, jt=box.querySelector("#as-type").value;
+      const handOff = S.mode==="employee" && rp!==cur; /* an employee: put it on the board first, then hand it over */
       mutateJob(id, x=>{
         x.trade=to; x.stage=st; x.stagesV2=true; x.assignedAt=Date.now(); x.closedAt = st===CLOSED[to] ? Date.now() : null;
         if(to==="other" && jt) x.jobType=jt;
-        if(rep) x.ownerEmail=rep;
-        x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"stage",text:`Assigned from New Leads to ${tradeName(to)} (${stageLabel(to,st)})${rep?" for "+repName(rep):""}`});
+        if(!handOff) x.ownerEmail=rp;
+        x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"stage",text:`Moved from New Leads to ${tradeName(to)} (${stageLabel(to,st)})${rp?" for "+personName(rp):""}`});
       });
-      closeModal(); toast(`Assigned to ${tradeName(to)}`);
+      closeModal(); toast(`On the ${tradeName(to)} board${rp&&rp!==myEmail()?" for "+personName(rp):""}`);
+      if(handOff) chains[id].then(()=>assignTo(id, rp));
     });
   });
 }
@@ -1602,7 +1636,7 @@ function leadCosPanel(){
   loadLeadCos();
   if(!Array.isArray(S.leadCos)) return `<p class="small muted" style="margin:0">Loading…</p>`;
   if(S.leadCoErr) return `<p class="small muted" style="margin:0">Lead companies aren't set up yet. Paste lead-companies.sql in Supabase → SQL Editor first.</p>`;
-  return `${S.leadCos.length?`<div class="list">${S.leadCos.map(c=>`<div class="li"><div class="grow"><div class="t">${esc(c.name)} ${c.active?"":`<span class="tag bad">Off</span>`}</div><div class="s">${esc(c.email)}</div></div><button class="btn small" data-act="editLeadCo" data-id="${esc(c.id)}">Edit</button></div>`).join("")}</div>`:`<p class="small muted" style="margin:0">No lead companies yet.</p>`}
+  return `${S.leadCos.length?`<div class="list">${S.leadCos.map(c=>`<div class="li"><div class="grow"><div class="t">${esc(c.name)} ${c.active?"":`<span class="tag bad">Off</span>`}${c.rep_email?` <span class="tag ok">👤 ${esc(repName(c.rep_email))}</span>`:""}</div><div class="s">${esc(c.email)}</div></div><button class="btn small" data-act="editLeadCo" data-id="${esc(c.id)}">Edit</button></div>`).join("")}</div>`:`<p class="small muted" style="margin:0">No lead companies yet.</p>`}
     <button class="btn" data-act="editLeadCo" data-id="">+ Add lead company</button>`;
 }
 function editLeadCo(id){
@@ -1610,6 +1644,8 @@ function editLeadCo(id){
   openModal(`<h2>${c.id?"Edit lead company":"Add lead company"}</h2>
     <div class="field"><label for="lc-name">Company name</label><input class="input" id="lc-name" value="${esc(c.name)}" placeholder="Shows as the lead source"></div>
     <div class="field"><label for="lc-email">Login email</label><input class="input" id="lc-email" type="email" value="${esc(c.email)}" ${c.id?"readonly":""}></div>
+    <div class="field"><label for="lc-rep">Their leads go to</label><select class="input" id="lc-rep">${[["","Me (I assign them)"],...salesmen().map(e=>[String(e.email).toLowerCase(), e.name||e.email])].map(([v,l])=>`<option value="${esc(v)}" ${v===String(c.rep_email||"").toLowerCase()?"selected":""}>${esc(l)}</option>`).join("")}</select>
+      <p class="small muted" style="margin:4px 0 0">With a salesman picked, their leads still land in New Leads, already his. He gets a notification and puts each one on his board.</p></div>
     <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="lc-active" ${c.active?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Login turned on</span></label>
     <p class="small muted" style="margin:0">They can only send leads into New Leads and see the leads they sent: name, phone, address, face note, and whether you assigned it. ${c.id?"":"After saving, create their login in Supabase → Authentication → Users → Add user, with this same email."}</p>
     <div class="row"><button class="btn primary" id="lc-save">Save</button><button class="btn ghost" data-act="closeModal">Cancel</button>${c.id?`<button class="btn ghost danger" id="lc-del" style="margin-left:auto">Remove</button>`:""}</div>`, box=>{
@@ -1619,7 +1655,7 @@ function editLeadCo(id){
       if(!email || !/@/.test(email)){ toast("Add their login email"); return; }
       if(email===OWNER_EMAIL){ toast("That's your own login"); return; }
       if(!c.id && (S.employees||[]).some(e=>String(e.email).toLowerCase()===email)){ toast("That email is already an employee login"); return; }
-      const {error}=await sb.from("lead_companies").upsert({id:c.id||"co-"+rid(), email, name, active:box.querySelector("#lc-active").checked, updated_at:new Date().toISOString()});
+      const {error}=await sb.from("lead_companies").upsert({id:c.id||"co-"+rid(), email, name, active:box.querySelector("#lc-active").checked, rep_email:box.querySelector("#lc-rep").value||null, updated_at:new Date().toISOString()});
       if(error){ toast("Didn't save: "+error.message); return; }
       S.leadCos=null; closeModal(); toast("Lead company saved"); render();
     });
@@ -2016,7 +2052,7 @@ function renderSheet(){
     <div class="sheetbody">${S.jobTab==="info"?jobInfo(j):S.jobTab==="money"?jobMoney(j,c):S.jobTab==="notes"?jobReminders(j)+jobNotes(j):jobFiles(j)}</div>
   </div>`;
   el.firstElementChild.scrollTop = scrollY;
-  if(S.mode==="employee") el.querySelectorAll("[data-field]").forEach(f=>{ if(!can(f.dataset.field==="contract"?"money":"edit")){ if(f.tagName==="SELECT") f.disabled=true; else f.readOnly=true; } });
+  if(S.mode==="employee") el.querySelectorAll("[data-field]").forEach(f=>{ if(!can(f.dataset.field==="contract"?"money":f.dataset.field==="ownerEmail"?"assign":"edit")){ if(f.tagName==="SELECT") f.disabled=true; else f.readOnly=true; } });
 }
 function sel(field, opts, val, extra=""){
   return `<select class="input" id="f-${field}" data-field="${field}" ${extra}>${opts.map(o=>{ const [v,l]=Array.isArray(o)?o:[o,o]; return `<option value="${esc(v)}" ${String(val??"")===String(v)?"selected":""}>${esc(l)}</option>`; }).join("")}</select>`;
@@ -2031,7 +2067,10 @@ function jobInfo(j){
     : `<div class="banner"><b>Delete requested.</b> Waiting for approval. <button class="btn small" data-act="denyDel" data-id="${esc(j.id)}" style="margin-left:8px">Cancel request</button></div>`):""}
   ${j.lost?`<div class="banner"><b>${j.trade===INBOX?"Not accepted":"Lost"}:</b> ${esc(j.lostReason||"")} (${fdate(j.lostAt)}) <button class="btn small" data-act="reopen" data-id="${esc(j.id)}" style="margin-left:8px">${j.trade===INBOX?"Back to New Leads":"Reopen"}</button></div>`:""}
   ${j.trade===INBOX && !j.lost?`<div class="banner"><b>In New Leads</b>${j.submittedBy?` from ${esc(j.submittedBy)}`:""} · sent ${esc(fdt(j.createdAt))}${j.wants?` · wants ${esc(tradeName(j.wants))}`:""}
-    ${S.mode==="owner"?`<div class="row" style="margin-top:8px;gap:6px"><button class="btn small primary" data-act="assignLead" data-id="${esc(j.id)}">Assign to a board</button><button class="btn small" data-act="rejectLead" data-id="${esc(j.id)}">Not accepted</button></div>`:""}</div>`:""}
+    ${S.mode==="owner"?`<div class="row" style="margin-top:8px;gap:6px"><button class="btn small primary" data-act="assignLead" data-id="${esc(j.id)}">Assign to a board</button><button class="btn small" data-act="rejectLead" data-id="${esc(j.id)}">Not accepted</button></div>`
+      : can("edit")?`<div class="row" style="margin-top:8px;gap:6px"><button class="btn small primary" data-act="assignLead" data-id="${esc(j.id)}">Put it on a board</button></div>`:""}</div>`:""}
+  ${canAssign()?`<div class="panel stack" style="gap:6px"><label class="label" for="f-ownerEmail">👤 Salesman on this lead</label>${sel("ownerEmail", assignOpts(j), String(j.ownerEmail||"").toLowerCase())}</div>`
+    : isSalesman()?`<p class="small muted" style="margin:0">👤 In your pipeline</p>`:""}
   ${can("expenses")&&!can("money")?`<button class="btn primary block" data-act="addExpense">+ Add expense / receipt photo</button>`:""}
   ${can("edit")||can("money")?`<button class="btn primary block" data-act="estNew">📝 Create estimate</button>`:""}
   <div class="panel stack" style="gap:6px"><label class="label" for="f-faceNote">Face note · shows on the card</label>
@@ -2091,8 +2130,7 @@ function jobInfo(j){
       <div class="field"><label for="f-claimNo">Claim number</label><input class="input" id="f-claimNo" data-field="claimNo" value="${esc(j.claimNo)}"></div>
     </div>`:""}
     ${j.trade===INBOX?"":`<div class="field"><label for="f-trade">Board</label>${sel("trade",TRADES,j.trade)}</div>`}
-    ${S.mode==="owner" && (salesmen().length || j.ownerEmail) ? `<div class="field"><label for="f-ownerEmail">Salesman</label>${sel("ownerEmail",[["","Not assigned"],...salesmen().map(e=>[String(e.email).toLowerCase(), e.name||e.email]),...(j.ownerEmail && !salesmen().some(e=>String(e.email).toLowerCase()===String(j.ownerEmail).toLowerCase())?[[j.ownerEmail, repName(j.ownerEmail)]]:[])], String(j.ownerEmail||"").toLowerCase())}</div>`
-      : isSalesman() ? `<p class="small muted" style="margin:0">👤 In your pipeline</p>` : ""}
+
     ${j.trade==="other"?`<div class="field"><label for="f-jobType">Job type</label>${sel("jobType",[["","Pick one"],...JOB_TYPES,...(j.jobType&&!JOB_TYPES.includes(j.jobType)?[j.jobType]:[])],j.jobType||"")}</div>`:""}
   </div>
   ${j.trade==="roofing"?`<div class="panel stack"><h3 class="sec">Adjuster</h3>
@@ -2883,7 +2921,6 @@ const ACT = {
   signOut:async()=>{ await sb.auth.signOut(); },
   ptab:b=>{ S.ptab=b.dataset.v; S.openJob=null; render(); window.scrollTo(0,0); },
   forceUpdate:()=>location.replace(location.pathname+"?v="+Date.now()),
-  pipe:b=>{ S.pipeline=b.dataset.v; try{ localStorage.setItem("rh-pipeline", S.pipeline); }catch(err){} render(); },
   pushOn:()=>turnOnPush(), pushOff:()=>turnOffPush(),
   pushTest:async()=>{ const {error}=await sb.rpc("push_test"); toast(error?"Couldn't send: "+error.message:"Test sent. It should pop up in a few seconds."); },
   pushNudgeOff:()=>{ try{ localStorage.setItem("rh-push-nudge-off","1"); }catch(e){} render(); },
@@ -2891,7 +2928,7 @@ const ACT = {
 const NEED = {addColumn:"owner", renameCol:"owner", approveDel:"owner", denyDel:"edit", stage:"edit", nextStage:"edit", convertBoard:"edit", scanContract:"files", toggleSigned:"edit", toggleBuilt:"edit", setPath:"edit", ackAttn:"edit", addNote:"edit", logCall:"edit", logEmail:"edit",
   reopen:"edit", addPayPhoto:"payments", addPayment:"payments", makeReceipt:"payments", addExpense:"expenses", estToContract:"money", addPayout:"owner", editPartner:"owner",
   backupJson:"owner", backupCsv:"owner", editEmployee:"owner", editContact:"owner", subProfile:"owner", quickAdd:"addLeads",
-  assignLead:"owner", rejectLead:"owner", editLeadCo:"owner", approveItemDel:"owner", denyItemDel:"owner"};
+  assignLead:"edit", rejectLead:"owner", editLeadCo:"owner", approveItemDel:"owner", denyItemDel:"owner"};
 document.addEventListener("click", e=>{
   const a=e.target.closest("[data-act]"); if(!a) return;
   const need=NEED[a.dataset.act];
@@ -2905,7 +2942,7 @@ document.addEventListener("click", e=>{
 
 /* field edits on the job sheet */
 /* what still works with no signal: looking around, calling, texting, copying */
-const VIEW_ONLY = new Set(["trade","view","open","close","jtab","period","pfReset","closeModal","modalBg","copy","callStart","emailStart","ptab","forceUpdate","backupCsv","colSort","inboxPeriod","pipe"]);
+const VIEW_ONLY = new Set(["trade","view","open","close","jtab","period","pfReset","closeModal","modalBg","copy","callStart","emailStart","ptab","forceUpdate","backupCsv","colSort","inboxPeriod"]);
 document.addEventListener("change", e=>{
   const el=e.target;
   if(el.id==="pf-from"||el.id==="pf-to"){ if(!el.value) return; if(el.id==="pf-from") S.pFrom=el.value; else S.pTo=el.value; render(); return; }
@@ -2928,8 +2965,10 @@ document.addEventListener("change", e=>{
     const sid=el.dataset.sub, k=el.dataset.sk; let v=el.value; if(k==="price") v = v==="" ? null : n(v);
     mutateJob(S.openJob, x=>{ const a=(x.subs||[]).find(y=>y.id===sid); if(a) a[k]=v; }); return;
   }
+  if(el.id==="pipeSel"){ S.pipeline=el.value; try{ localStorage.setItem("rh-pipeline", S.pipeline); }catch(err){} render(); return; }
   const f=el.dataset.field; if(!f || !S.openJob) return;
-  if(!can(f==="contract"?"money":"edit")){ toast("You don't have access to change that"); render(); return; }
+  if(!can(f==="contract"?"money":f==="ownerEmail"?"assign":"edit")){ toast("You don't have access to change that"); render(); return; }
+  if(f==="ownerEmail" && S.mode==="employee"){ assignTo(S.openJob, el.value); return; }
   let v=el.value;
   if(f==="contract") v = v==="" ? null : n(v);
   if(f==="appointmentAt") v = v ? new Date(v).getTime() : null;
@@ -2938,7 +2977,9 @@ document.addEventListener("change", e=>{
   mutateJob(id, x=>{
     x[f]=v;
     if(f==="trade"){ if(!stageList(v).includes(x.stage)) x.stage="Lead"; x.closedAt = x.stage===CLOSED[v] ? (x.closedAt||Date.now()) : null; }
+    if(f==="ownerEmail"){ x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:v?`Given to ${personName(v)}`:"Taken back by Gabriel (no salesman)"}); }
   });
+  if(f==="ownerEmail") toast(v?`Given to ${personName(v)}`:"No salesman on this lead now");
   if(f==="trade"){ S.trade=v; toast("Moved to the "+tradeName(v)+" board"); }
 });
 async function uploadDoc(input, category){

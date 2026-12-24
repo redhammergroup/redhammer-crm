@@ -1,3 +1,4 @@
+-- RETIRED: the job guard now lives in delete-requests.sql. Don't run this file; it would undo newer rules.
 -- Red Hammer CRM: enforce employee checkboxes inside the database, not just in the app.
 -- Paste into Supabase > SQL Editor > New snippet, then Run. Safe to run again.
 -- The owner and partners are not affected (partners can't update jobs at all).
