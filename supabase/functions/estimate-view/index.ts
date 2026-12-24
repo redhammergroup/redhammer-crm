@@ -60,9 +60,9 @@ Deno.serve(async (req) => {
       set views = views + 1, last_viewed_at = now(), last_alert_at = case when ${alertDue} then now() else last_alert_at end
       where token = ${token}`;
     if (alertDue) {
-      // a CRM notification to Gabriel and the salesman on the lead (notifications-setup.sql: push_to)
+      // a CRM notification to the salesman on the lead, or to Gabriel when it's his own lead (notifications-setup.sql: push_to)
       const title = `${customer || "A customer"} opened their ${link.title || "estimate"}`;
-      for (const who of new Set(["redhammer.exteriors@gmail.com", link.rep].filter(Boolean))) {
+      for (const who of [link.rep || "redhammer.exteriors@gmail.com"]) {
         await sql`select public.push_to(${who}, ${title}, ${"They're looking at it now."}, ${link.job_id}, ${"est-" + link.job_id})`
           .catch(() => {}); // an alert problem must never stop the customer seeing their estimate
       }

@@ -6,7 +6,8 @@
 -- Who gets what (on every phone where they tapped "Turn on notifications" in the CRM):
 --   salesman on the lead  appointment in 1 hour; a lead assigned to him; an appointment someone else set on his lead
 --   whoever it's for      a reminder (and right away, when someone else set it for them)
---   Gabriel               every appointment in 1 hour; new leads; appointments set by others; delete requests
+--   Gabriel               on his own leads (no salesman): appointment in 1 hour, new leads, appointments set by others;
+--                         and every delete request
 --   a partner (Tony)      appointment in 1 hour on the jobs tagged to him
 --   Gabriel + salesman    a customer opening an estimate link (sent by the estimate-view function)
 -- These replace the ntfy alerts (ntfy-off.sql turns those off).
@@ -167,7 +168,7 @@ begin
     nullif(d->>'submittedBy', ''), nullif(by_email, ''), 'Someone');
 
   if tg_op = 'INSERT' then
-    if by_email <> owner then perform public.push_to(owner, 'New lead from ' || who || ': ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'lead-' || new.id); end if;
+    if by_email <> owner and rep = '' then perform public.push_to(owner, 'New lead from ' || who || ': ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'lead-' || new.id); end if;
     if rep <> '' and rep <> by_email then perform public.push_to(rep, 'New lead for you: ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'lead-' || new.id); end if;
     return null;
   end if;
@@ -179,7 +180,7 @@ begin
   -- an appointment set or moved by someone else
   if (d->>'appointmentAt') ~ '^[0-9]+$' and (d->'appointmentAt') is distinct from (o->'appointmentAt')
      and (d->>'appointmentAt')::bigint > (extract(epoch from now()) * 1000)::bigint then
-    if by_email <> owner then perform public.push_to(owner, 'Appointment set by ' || who || ': ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'appt-' || new.id); end if;
+    if by_email <> owner and rep = '' then perform public.push_to(owner, 'Appointment set by ' || who || ': ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'appt-' || new.id); end if;
     if rep <> '' and rep <> by_email and rep = lower(coalesce(o->>'ownerEmail', '')) then perform public.push_to(rep, 'Appointment set: ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'appt-' || new.id); end if;
   end if;
   -- a reminder someone set for someone else: tell them now (the alarm comes at the time)
@@ -235,7 +236,7 @@ begin
       if now_ms >= appt - 3600000 and now_ms < appt and (d->>'pushFor') is distinct from (d->>'appointmentAt') then
         msg := concat_ws(E'\n', to_char(to_timestamp(appt / 1000.0) at time zone 'America/Chicago', 'FMHH12:MI AM'),
                          nullif(d->>'address', ''), nullif(d->>'phone', ''));
-        perform public.push_to(owner, 'Appointment in ' || greatest(1, round((appt - now_ms) / 60000.0)) || ' min: ' || coalesce(nullif(d->>'name', ''), 'customer'), msg, j.id, 'alarm-' || j.id, true, false);
+        if rep = '' then perform public.push_to(owner, 'Appointment in ' || greatest(1, round((appt - now_ms) / 60000.0)) || ' min: ' || coalesce(nullif(d->>'name', ''), 'customer'), msg, j.id, 'alarm-' || j.id, true, false); end if;
         if rep <> '' and rep <> owner then
           perform public.push_to(rep, 'Appointment in ' || greatest(1, round((appt - now_ms) / 60000.0)) || ' min: ' || coalesce(nullif(d->>'name', ''), 'customer'), msg, j.id, 'alarm-' || j.id, true, false);
         end if;

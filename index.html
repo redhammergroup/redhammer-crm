@@ -112,6 +112,9 @@ main{padding:14px 16px calc(90px + env(safe-area-inset-bottom,0px))}
 .pipebar{display:flex;align-items:center;gap:10px;margin:0 0 10px}
 .pipebar label{font-family:var(--f-display);font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:13px;color:var(--muted)}
 .pipebar select{flex:1;max-width:340px}
+.pipetabs{display:flex;gap:6px;overflow-x:auto;margin:0 0 10px;padding-bottom:2px;-webkit-overflow-scrolling:touch}
+.pipetabs .chip{flex:none;white-space:nowrap}
+.pipetabs .chip .ct{margin-left:6px;font-size:12px;opacity:.75}
 .col.hotcol .colhead h2,.col.hotcol .colhead .ct{color:var(--a30)}
 .scanpages{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
 .scanpages figure{margin:0;position:relative;background:var(--sunk);border-radius:8px;overflow:hidden;aspect-ratio:3/4}
@@ -367,7 +370,7 @@ const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · CRM notifications only (ntfy removed)";
+const APP_VERSION = "Dec 24 · Mine tab; notifications only for my own leads";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -1414,10 +1417,9 @@ function boardView(){
   const reps=salesmen(), assigned=S.mode==="owner" && (reps.length || Object.values(S.jobs).some(j=>j.ownerEmail));
   if(S.mode==="owner" && S.pipeline && S.pipeline!=="__none" && Array.isArray(S.employees) && !reps.some(e=>String(e.email).toLowerCase()===S.pipeline) && !Object.values(S.jobs).some(j=>String(j.ownerEmail||"").toLowerCase()===S.pipeline)) S.pipeline="";
   const cnt=fn=>Object.values(S.jobs).filter(j=>!j.lost && j.trade!==INBOX && fn(j)).length;
-  const pipeBar = assigned ? `<div class="pipebar"><label for="pipeSel">Pipeline</label><select class="input" id="pipeSel">
-      <option value="" ${!S.pipeline?"selected":""}>Everyone (${cnt(()=>true)})</option>
-      ${reps.map(e=>{ const em=String(e.email).toLowerCase(); return `<option value="${esc(em)}" ${S.pipeline===em?"selected":""}>${esc(e.name||e.email)} (${cnt(j=>String(j.ownerEmail||"").toLowerCase()===em)})</option>`; }).join("")}
-      <option value="__none" ${S.pipeline==="__none"?"selected":""}>Not assigned (${cnt(j=>!j.ownerEmail)})</option></select></div>` : "";
+  /* whose leads: Mine (no salesman), Everyone, or one salesman. Remembered on this device. */
+  const tab=(v,l,c)=>`<button class="chip" data-act="pipe" data-v="${esc(v)}" aria-pressed="${S.pipeline===v}">${esc(l)}<span class="ct">${c}</span></button>`;
+  const pipeBar = assigned ? `<div class="pipetabs" role="group" aria-label="Whose leads">${tab("__none","Mine",cnt(j=>!j.ownerEmail))}${tab("","Everyone",cnt(()=>true))}${reps.map(e=>{ const em=String(e.email).toLowerCase(); return tab(em, e.name||e.email, cnt(j=>String(j.ownerEmail||"").toLowerCase()===em)); }).join("")}</div>` : "";
   return `${pipeBar}<div class="searchbar"><input class="input" id="jobSearch" type="search" placeholder="Search name, phone, address, claim #" value="${esc(S.search||"")}" aria-label="Search customers" autocomplete="off"></div>
     <div id="boardArea">${boardArea()}</div>`;
 }
@@ -2881,6 +2883,7 @@ const ACT = {
   signOut:async()=>{ await sb.auth.signOut(); },
   ptab:b=>{ S.ptab=b.dataset.v; S.openJob=null; render(); window.scrollTo(0,0); },
   forceUpdate:()=>location.replace(location.pathname+"?v="+Date.now()),
+  pipe:b=>{ S.pipeline=b.dataset.v; try{ localStorage.setItem("rh-pipeline", S.pipeline); }catch(err){} render(); },
   pushOn:()=>turnOnPush(), pushOff:()=>turnOffPush(),
   pushTest:async()=>{ const {error}=await sb.rpc("push_test"); toast(error?"Couldn't send: "+error.message:"Test sent. It should pop up in a few seconds."); },
   pushNudgeOff:()=>{ try{ localStorage.setItem("rh-push-nudge-off","1"); }catch(e){} render(); },
@@ -2902,10 +2905,9 @@ document.addEventListener("click", e=>{
 
 /* field edits on the job sheet */
 /* what still works with no signal: looking around, calling, texting, copying */
-const VIEW_ONLY = new Set(["trade","view","open","close","jtab","period","pfReset","closeModal","modalBg","copy","callStart","emailStart","ptab","forceUpdate","backupCsv","colSort","inboxPeriod"]);
+const VIEW_ONLY = new Set(["trade","view","open","close","jtab","period","pfReset","closeModal","modalBg","copy","callStart","emailStart","ptab","forceUpdate","backupCsv","colSort","inboxPeriod","pipe"]);
 document.addEventListener("change", e=>{
   const el=e.target;
-  if(el.id==="pipeSel"){ S.pipeline=el.value; try{ localStorage.setItem("rh-pipeline", S.pipeline); }catch(err){} render(); return; }
   if(el.id==="pf-from"||el.id==="pf-to"){ if(!el.value) return; if(el.id==="pf-from") S.pFrom=el.value; else S.pTo=el.value; render(); return; }
   if(el.id==="srcYear"||el.id==="srcFilter"||el.id==="sp-year"||el.id==="sp-from"||el.id==="sp-to"){ /* view filters, handled below or in their modal */ }
   else if(S.offline){ toast("No signal. That change didn't save."); render(); return; }
