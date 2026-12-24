@@ -125,6 +125,13 @@ begin
   perform public.push_to(me, 'Red Hammer test', 'Notifications are working on this phone.', null, 'test', true);
 end;
 $$;
+-- For Gabriel's employee list: how many phones each login has turned on (and when one last got something)
+create or replace function public.push_phones()
+returns table (email text, phones int, last_ok timestamptz) language sql stable security definer set search_path = public as $$
+  select lower(s.email), count(*)::int, max(s.last_ok) from public.push_subs s
+  where public.is_owner() group by lower(s.email);
+$$;
+grant execute on function public.push_phones() to authenticated;
 grant execute on function public.push_public_key(), public.push_wake(), public.push_subscribe(text, text, text, text),
   public.push_unsubscribe(text), public.push_test() to authenticated;
 

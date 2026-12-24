@@ -368,7 +368,7 @@ const NTFY = "https://ntfy.sh/";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Reminders for the salesman on a lead";
+const APP_VERSION = "Dec 24 · See who has notifications on";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -1913,10 +1913,17 @@ function employeesPanel(){
   if(S.employees===undefined || S.employees===null){ if(!S.empLoading){ S.empLoading=true; sb.from("employees").select("*").order("name").then(({data,error})=>{ S.empLoading=false; S.employees=error?[]:(data||[]); S.empErr=error?error.message:""; const box=$("#empBox"); if(box) box.innerHTML=employeesList(); }); } return `<div id="empBox"><p class="small muted" style="margin:0">Loading…</p></div>`; }
   return `<div id="empBox">${employeesList()}</div>`;
 }
+/* owner: which logins have notifications on, and on how many phones (push_phones) */
+function pushPhones(){
+  if(S.pushPhones===undefined){ S.pushPhones=null; sb.rpc("push_phones").then(({data})=>{ S.pushPhones={}; (data||[]).forEach(r=>S.pushPhones[r.email]=r.phones); const box=$("#empBox"); if(box) box.innerHTML=employeesList(); }); }
+  return S.pushPhones;
+}
+const phoneTag = email => { const m=pushPhones(); if(!m) return ""; const n=m[String(email||"").toLowerCase()]||0;
+  return n ? `<span class="tag ok">🔔 On, ${n} phone${n>1?"s":""}</span>` : `<span class="tag bad">🔔 Not on yet</span>`; };
 function employeesList(){
   if(S.empErr) return `<p class="small muted" style="margin:0">Employees aren't set up yet. Paste employees-setup.sql in Supabase → SQL Editor first.</p>`;
   const list=S.employees||[];
-  return `${list.length?`<div class="list">${list.map(e=>`<div class="li"><div class="grow"><div class="t">${esc(e.name||e.email)} ${e.perms&&e.perms.own?`<span class="tag">Salesman</span>`:""} ${e.active?"":`<span class="tag bad">Off</span>`}</div>
+  return `${list.length?`<div class="list">${list.map(e=>`<div class="li"><div class="grow"><div class="t">${esc(e.name||e.email)} ${e.perms&&e.perms.own?`<span class="tag">Salesman</span>`:""} ${e.active?"":`<span class="tag bad">Off</span>`} ${phoneTag(e.email)}</div>
     <div class="s">${esc(e.email)} · ${PERMS.filter(p=>e.perms&&e.perms[p[0]]).length} of ${PERMS.length} permissions</div></div><button class="btn small" data-act="editEmployee" data-id="${esc(e.email)}">Edit</button></div>`).join("")}</div>`:`<p class="small muted" style="margin:0">No employees yet.</p>`}
     <button class="btn" data-act="editEmployee" data-id="">+ Add employee</button>`;
 }
@@ -2753,7 +2760,7 @@ function editPartner(id){
 /* ---------- actions ---------- */
 const ACT = {
   trade:b=>{ S.trade=b.dataset.v; S.view="board"; S.openJob=null; try{localStorage.setItem("rh-trade",S.trade);}catch(e){} render(); },
-  view:b=>{ S.view=b.dataset.v; S.openJob=null; if(S.view==="settings"){ S.usage=undefined; S.employees=null; S.leadCos=null; } render(); window.scrollTo(0,0); },
+  view:b=>{ S.view=b.dataset.v; S.openJob=null; if(S.view==="settings"){ S.usage=undefined; S.employees=null; S.leadCos=null; S.pushPhones=undefined; } render(); window.scrollTo(0,0); },
   assignLead:b=>assignLead(b.dataset.id||S.openJob),
   rejectLead:b=>rejectLead(b.dataset.id||S.openJob),
   inboxPeriod:b=>{ S.inboxPeriod=b.dataset.v; render(); },
