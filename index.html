@@ -368,7 +368,7 @@ const NTFY = "https://ntfy.sh/";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Notifications from the CRM and salesman calendars";
+const APP_VERSION = "Dec 24 · Reminders for the salesman on a lead";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -1137,14 +1137,19 @@ function renderMain(){
 /* ----- reminders: tied to a job, alarm on your phone at the time ----- */
 const myEmail = () => String(session?.user?.email||S.cacheEmail||"").toLowerCase();
 const endOfToday = () => { const d=new Date(); d.setHours(23,59,59,999); return d.getTime(); };
+/* who a reminder is for: r.for, or (older ones) whoever set it; none at all means Gabriel */
+const remFor = r => String(r.for||r.by||OWNER_EMAIL).toLowerCase();
+/* mine, plus the ones I set for someone else (shown as "For Marc") */
 function myReminders(){
-  const out=[]; Object.values(S.jobs).forEach(j=>(j.reminders||[]).forEach(r=>{ if(!r.by || r.by===myEmail()) out.push({...r, jobId:j.id, jobName:j.name, phone:j.phone, address:j.address}); }));
+  const me=myEmail(), out=[];
+  Object.values(S.jobs).forEach(j=>(j.reminders||[]).forEach(r=>{ if(remFor(r)===me || String(r.by||"").toLowerCase()===me) out.push({...r, jobId:j.id, jobName:j.name, phone:j.phone, address:j.address}); }));
   return out.sort((a,b)=>a.at-b.at);
 }
+const personName = email => { const e=String(email||"").toLowerCase(); return e===OWNER_EMAIL ? "Gabriel" : e===myEmail() && S.me && S.me.name ? S.me.name : repName(e); };
 function remRow(r){
   const late=!r.done && r.at<Date.now();
   return `<div class="li" style="align-items:flex-start;flex-wrap:wrap">
-    <div class="grow" style="min-width:180px"><div class="t">${esc(r.text||"Reach back out")}</div>
+    <div class="grow" style="min-width:180px"><div class="t">${esc(r.text||"Reach back out")}${remFor(r)!==myEmail()?` <span class="tag">For ${esc(personName(remFor(r)))}</span>`:r.by&&String(r.by).toLowerCase()!==myEmail()?` <span class="tag">From ${esc(personName(r.by))}</span>`:""}</div>
       <div class="s"><span style="${late?"color:var(--red);font-weight:700":""}">${esc(fdtLong(r.at))}</span> · <a href="#" data-act="open" data-id="${esc(r.jobId)}" style="color:var(--ink)">${esc(r.jobName||"Job")}</a>${r.phone?" · "+esc(r.phone):""}</div></div>
     <div class="row" style="gap:6px;justify-content:flex-end">
       ${r.phone&&!r.done?`<a class="btn small primary" href="tel:${esc(digits(r.phone))}" data-act="callStart" data-id="${esc(r.jobId)}">Call</a>`:""}
@@ -1172,28 +1177,37 @@ function newReminder(jobId){
   const jobs=Object.values(S.jobs).filter(j=>!j.lost).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   openModal(`<h2>New reminder</h2>
     ${pick?`<div class="field"><label for="rm-job">Customer</label><select class="input" id="rm-job"><option value="">Pick a customer</option>${jobs.map(j=>`<option value="${esc(j.id)}">${esc(j.name||"No name")}${j.address?" · "+esc(j.address):""}</option>`).join("")}</select></div>`:`<p class="muted" style="margin:0">${esc(S.jobs[jobId]?.name||"")}</p>`}
+    <div class="field" id="rm-forF"><label for="rm-for">For</label><select class="input" id="rm-for"></select></div>
     <div class="field"><label for="rm-text">What to do</label><input class="input" id="rm-text" placeholder="e.g. Call back about the adjuster meeting" data-nofocus="1"></div>
     <div class="chips">${[["1h","In 1 hour"],["tom","Tomorrow 9 AM"],["3d","In 3 days"],["1w","Next week"]].map(([k,l])=>`<button type="button" class="chip" data-q="${k}">${l}</button>`).join("")}</div>
     <div class="field"><label for="rm-at">Date & time</label><input class="input" id="rm-at" type="datetime-local" step="900" value="${toLocalInput(d.getTime())}" data-nofocus="1"></div>
-    <p class="small muted" style="margin:0">${myTopic()?"Your phone gets an alarm at this time.":"Set up alarms to get it on your phone."}</p>
+    <p class="small muted" style="margin:0" id="rm-note">Whoever it's for gets a notification at this time. Reminders don't go on the calendar (appointments do).</p>
     <div class="row"><button class="btn primary" id="rm-save">Save reminder</button><button class="btn ghost" data-act="closeModal">Cancel</button></div>`, box=>{
     box.querySelectorAll("[data-q]").forEach(b=>b.addEventListener("click",()=>{ const t=new Date(); const k=b.dataset.q;
       if(k==="1h"){ t.setHours(t.getHours()+1); t.setMinutes(Math.ceil(t.getMinutes()/15)*15,0,0); } else if(k==="tom"){ t.setDate(t.getDate()+1); t.setHours(9,0,0,0); } else if(k==="3d"){ t.setDate(t.getDate()+3); t.setHours(9,0,0,0); } else { t.setDate(t.getDate()+7); t.setHours(9,0,0,0); }
       box.querySelector("#rm-at").value=toLocalInput(t.getTime()); box.querySelectorAll("[data-q]").forEach(x=>x.setAttribute("aria-pressed",String(x===b))); }));
+    /* For: me, the salesman on the lead, or (for an employee) Gabriel. Gabriel setting one on a salesman's lead defaults to the salesman. */
+    const fillFor=()=>{ const j=S.jobs[pick?box.querySelector("#rm-job").value:jobId], me=myEmail(), rep=String(j&&j.ownerEmail||"").toLowerCase();
+      const opts=[[me,"Me"]]; if(rep && rep!==me) opts.push([rep, personName(rep)+" (salesman on this lead)"]); if(S.mode==="employee") opts.push([OWNER_EMAIL,"Gabriel"]);
+      const def=S.mode==="owner" && rep && rep!==me ? rep : me;
+      box.querySelector("#rm-for").innerHTML=opts.map(([v,l])=>`<option value="${esc(v)}" ${v===def?"selected":""}>${esc(l)}</option>`).join("");
+      box.querySelector("#rm-forF").hidden=opts.length<2; };
+    fillFor(); box.querySelector("#rm-job")?.addEventListener("change", fillFor);
     box.querySelector("#rm-save").addEventListener("click", async ()=>{
       const jid=pick?box.querySelector("#rm-job").value:jobId; if(!jid){ toast("Pick a customer"); return; }
       const v=box.querySelector("#rm-at").value; if(!v){ toast("Pick a date and time"); return; }
-      const r={id:rid(), at:new Date(v).getTime(), text:box.querySelector("#rm-text").value.trim()||"Reach back out", by:myEmail(), done:false, alarmFor:null, createdAt:Date.now()};
-      const j=S.jobs[jid]; if(await scheduleReminder(j, r)) r.alarmFor=r.at;
-      mutateJob(jid, x=>{ x.reminders=x.reminders||[]; x.reminders.push(r); x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Reminder set for ${fdtLong(r.at)}: ${r.text}`}); });
-      closeModal(); toast("Reminder set for "+fdtLong(r.at));
+      const who=box.querySelector("#rm-for").value||myEmail(), mine=who===myEmail();
+      const r={id:rid(), at:new Date(v).getTime(), text:box.querySelector("#rm-text").value.trim()||"Reach back out", by:myEmail(), for:who, done:false, alarmFor:null, createdAt:Date.now()};
+      const j=S.jobs[jid]; if(mine && await scheduleReminder(j, r)) r.alarmFor=r.at; /* someone else's: their CRM notification (and their own phone) handles it */
+      mutateJob(jid, x=>{ x.reminders=x.reminders||[]; x.reminders.push(r); x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Reminder${mine?"":" for "+personName(who)} set for ${fdtLong(r.at)}: ${r.text}`}); });
+      closeModal(); toast((mine?"Reminder set for ":"Reminder for "+personName(who)+" set for ")+fdtLong(r.at));
     });
   });
 }
 async function sweepReminders(){
   if(!myTopic()) return;
   for(const j of Object.values(S.jobs)) for(const r of (j.reminders||[])){
-    if(r.done || (r.by && r.by!==myEmail()) || r.alarmFor===r.at || r.at<Date.now()+30e3 || r.at-Date.now()>MAX_AHEAD) continue;
+    if(r.done || remFor(r)!==myEmail() || r.alarmFor===r.at || r.at<Date.now()+30e3 || r.at-Date.now()>MAX_AHEAD) continue;
     if(await scheduleReminder(j, r)) await mutateJob(j.id, x=>{ const y=(x.reminders||[]).find(z=>z.id===r.id); if(y) y.alarmFor=y.at; });
   }
 }
@@ -2062,7 +2076,7 @@ function jobInfo(j){
       : `<button class="btn" data-act="toggleBuilt" style="border-color:var(--built);color:var(--built)">🏠 Mark house built</button>`) : ""}
     ${can("edit") && TRADES.some(([k])=>k!==j.trade) ? TRADES.filter(([k])=>k!==j.trade).map(([k,l])=>`<button class="btn" data-act="convertBoard" data-v="${esc(k)}">⇄ Convert to ${esc(l)}</button>`).join("") : ""}
   </div>
-  <div class="panel stack"><h3 class="sec"><label for="f-appointmentAt">Appointment</label>${j.submittedBy?`<span class="r pill partner" style="font-family:var(--f-body);letter-spacing:0;text-transform:none">From ${esc(j.submittedBy)}</span>`:""}</h3>
+  <div class="panel stack"><h3 class="sec"><label for="f-appointmentAt">Appointment · goes on the calendar</label>${j.submittedBy?`<span class="r pill partner" style="font-family:var(--f-body);letter-spacing:0;text-transform:none">From ${esc(j.submittedBy)}</span>`:""}</h3>
     <input class="input" id="f-appointmentAt" data-field="appointmentAt" type="datetime-local" value="${j.appointmentAt?toLocalInput(j.appointmentAt):""}">
     <p class="small muted" style="margin:0">${j.appointmentAt?(j.alarmFor===j.appointmentAt?"Alarm set for 1 hour before.":alarmPlan(j.appointmentAt)?"Alarm will be set shortly.":j.appointmentAt>Date.now()?"The 1-hour alarm is set automatically 3 days before.":"This appointment has passed."):"Set a date and time to get an alarm 1 hour before."}</p>
   </div>

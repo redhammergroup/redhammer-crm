@@ -54,8 +54,9 @@ begin
            and (r->>'at') ~ '^\d+$'
            and (r->>'at')::bigint <= now_ms and (r->>'at')::bigint > now_ms - 7200000
            and (r->>'alarmFor') is distinct from (r->>'at') then
-          topic := case when coalesce(r->>'by', '') = '' or lower(r->>'by') = 'redhammer.exteriors@gmail.com' then owner_topic
-                        else (select e.notify_topic from public.employees e where lower(e.email) = lower(r->>'by') and e.active limit 1) end;
+          -- the person it's for (older reminders: whoever set it)
+          topic := case when coalesce(r->>'for', r->>'by', '') = '' or lower(coalesce(r->>'for', r->>'by')) = 'redhammer.exteriors@gmail.com' then owner_topic
+                        else (select e.notify_topic from public.employees e where lower(e.email) = lower(coalesce(r->>'for', r->>'by')) and e.active limit 1) end;
           if topic is not null then
             perform net.http_post(
               url := 'https://ntfy.sh',

@@ -5,7 +5,7 @@
 --
 -- Who gets what (on every phone where they tapped "Turn on notifications" in the CRM):
 --   salesman on the lead  appointment in 1 hour; a lead assigned to him; an appointment someone else set on his lead
---   whoever set it        their reminder
+--   whoever it's for      a reminder (and right away, when someone else set it for them)
 --   Gabriel               every appointment in 1 hour; new leads; appointments set by others; delete requests
 -- The ntfy alarms keep working alongside this as a backup.
 
@@ -151,6 +151,7 @@ declare
   r jsonb;
 begin
   who := coalesce(
+    case when by_email = owner then 'Gabriel' end,
     (select nullif(name, '') from public.employees where lower(email) = by_email limit 1),
     (select nullif(name, '') from public.partner_accounts where lower(email) = by_email limit 1),
     (select nullif(name, '') from public.lead_companies where lower(email) = by_email limit 1),
@@ -171,6 +172,19 @@ begin
      and (d->>'appointmentAt')::bigint > (extract(epoch from now()) * 1000)::bigint then
     if by_email <> owner then perform public.push_to(owner, 'Appointment set by ' || who || ': ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'appt-' || new.id); end if;
     if rep <> '' and rep <> by_email and rep = lower(coalesce(o->>'ownerEmail', '')) then perform public.push_to(rep, 'Appointment set: ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'appt-' || new.id); end if;
+  end if;
+  -- a reminder someone set for someone else: tell them now (the alarm comes at the time)
+  if jsonb_typeof(d->'reminders') = 'array' then
+    for r in select value from jsonb_array_elements(d->'reminders') loop
+      if lower(coalesce(r->>'for', '')) not in ('', by_email) and coalesce((r->>'done')::boolean, false) = false
+         and not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(o->'reminders') = 'array' then o->'reminders' else '[]'::jsonb end) x
+                         where x->>'id' = r->>'id') then
+        perform public.push_to(r->>'for', 'New reminder from ' || who || ': ' || nm,
+          concat_ws(E'\n', coalesce(nullif(r->>'text', ''), 'Reach back out'),
+            case when (r->>'at') ~ '^[0-9]+$' then to_char(to_timestamp((r->>'at')::bigint / 1000.0) at time zone 'America/Chicago', 'Dy Mon FMDD, FMHH12:MI AM') end),
+          new.id, 'remset-' || coalesce(r->>'id', new.id));
+      end if;
+    end loop;
   end if;
   -- delete requests
   if d->'deleteRequest' is not null and jsonb_typeof(d->'deleteRequest') = 'object' and (o->'deleteRequest') is distinct from (d->'deleteRequest')
@@ -226,7 +240,7 @@ begin
         if coalesce((r->>'done')::boolean, false) = false and (r->>'at') ~ '^\d+$'
            and (r->>'at')::bigint <= now_ms and (r->>'at')::bigint > now_ms - 1800000
            and (r->>'pushFor') is distinct from (r->>'at') then
-          perform public.push_to(coalesce(nullif(r->>'by', ''), owner), 'Reminder: ' || coalesce(nullif(d->>'name', ''), 'customer'),
+          perform public.push_to(coalesce(nullif(r->>'for', ''), nullif(r->>'by', ''), owner), 'Reminder: ' || coalesce(nullif(d->>'name', ''), 'customer'),
             concat_ws(E'\n', coalesce(nullif(r->>'text', ''), 'Reach back out'), nullif(d->>'phone', ''), nullif(d->>'address', '')),
             j.id, 'rem-' || coalesce(r->>'id', j.id), true, false);
           r := jsonb_set(r, '{pushFor}', r->'at'); changed := true; n := n + 1;
