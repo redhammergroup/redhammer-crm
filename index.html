@@ -367,7 +367,7 @@ const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Company instead of You keep";
+const APP_VERSION = "Dec 24 · Leads go to the closest salesman";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -1573,7 +1573,7 @@ function inboxView(){
     ${list.length?`<div class="panel list">${list.map(j=>`<div class="li" style="align-items:flex-start;flex-wrap:wrap">
       <div class="grow" data-act="open" data-id="${esc(j.id)}" style="cursor:pointer;min-width:200px">
         <div class="t">${esc(j.name||"No name")} ${j.submittedBy?`<span class="tag">${esc(j.submittedBy)}</span>`:""}${j.wants?` <span class="tag">${esc(tradeName(j.wants))}</span>`:""}${j.ownerEmail?` <span class="tag ok">👤 ${esc(personName(j.ownerEmail))}</span>`:""}</div>
-        <div class="s">Waiting ${esc(ago(j.createdAt))}${j.phone?" · "+esc(j.phone):""}${j.address?" · "+esc(j.address):""}</div>
+        <div class="s">${j.routePending?"📍 Finding the closest salesman… · ":j.routedMiles!=null&&j.ownerEmail?`📍 auto · ${j.routedMiles} mi · `:""}Waiting ${esc(ago(j.createdAt))}${j.phone?" · "+esc(j.phone):""}${j.address?" · "+esc(j.address):""}</div>
         ${j.appointmentAt?`<div class="s">📅 ${esc(fdtLong(j.appointmentAt))}</div>`:""}
         ${j.faceNote?`<div class="s">📝 ${esc(j.faceNote)}</div>`:""}</div>
       <div class="row" style="gap:6px"><button class="btn small primary" data-act="assignLead" data-id="${esc(j.id)}">${own?"Assign":"Put on board"}</button>${own?`<button class="btn small" data-act="rejectLead" data-id="${esc(j.id)}">Not accepted</button>`:""}</div></div>`).join("")}</div>`
@@ -1684,11 +1684,29 @@ function rejectLead(id){
     });
   });
 }
+/* Lead routing (lead-routing.sql, the route-lead function): your base, the salesmen's, the distance limit */
+function routingPanel(){
+  if(S.routing===undefined){ S.routing=null; sb.rpc("route_settings").then(({data,error})=>{ S.routing=error?{err:error.message}:((data||[])[0]||{}); renderSoon(); }); }
+  const r=S.routing; if(!r) return `<p class="small muted" style="margin:0">Loading…</p>`;
+  if(r.err) return `<p class="small muted" style="margin:0">Lead routing isn't set up yet (lead-routing.sql).</p>`;
+  const reps=(S.employees||[]).filter(e=>e.perms&&e.perms.own);
+  return `<div class="grid2">
+      <div class="field"><label for="rt-base">Your home base</label><input class="input" id="rt-base" value="${esc(r.owner_base||"")}" placeholder="City, state (e.g. Abilene, TX)"></div>
+      <div class="field"><label for="rt-miles">Farthest a lead can be (miles)</label><input class="input num" id="rt-miles" type="number" min="5" max="1000" step="5" value="${n(r.max_miles)||150}"></div></div>
+    <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rt-on" ${r.owner_on!==false?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Leads closest to me come to me</span></label>
+    ${r.owner_status?`<p class="small ${/^📍/.test(r.owner_status)?"muted":""}" style="margin:0">${esc(r.owner_status)}</p>`:""}
+    <button class="btn" data-act="saveRouting">Save</button>
+    <div class="list">
+      <div class="li"><div class="grow"><div class="t">You</div><div class="s">${r.owner_base?esc(r.owner_base):"No home base yet"}${r.owner_on===false?" · not taking leads":""}</div></div></div>
+      ${reps.map(e=>`<div class="li"><div class="grow"><div class="t">${esc(e.name||e.email)}</div><div class="s">${e.home_base?esc(e.home_base):"No home base yet"} · ${e.auto_leads?"takes leads":"not taking leads"}${e.home_status&&!/^📍/.test(e.home_status)?" · "+esc(e.home_status):""}</div></div><button class="btn small" data-act="editEmployee" data-id="${esc(e.email)}">Edit</button></div>`).join("")}
+    </div>
+    ${r.last_error?`<p class="small" style="margin:0;color:var(--red)">Last problem: ${esc(r.last_error)}</p>`:""}`;
+}
 function leadCosPanel(){
   loadLeadCos();
   if(!Array.isArray(S.leadCos)) return `<p class="small muted" style="margin:0">Loading…</p>`;
   if(S.leadCoErr) return `<p class="small muted" style="margin:0">Lead companies aren't set up yet. Paste lead-companies.sql in Supabase → SQL Editor first.</p>`;
-  return `${S.leadCos.length?`<div class="list">${S.leadCos.map(c=>`<div class="li"><div class="grow"><div class="t">${esc(c.name)} ${c.active?"":`<span class="tag bad">Off</span>`}${c.rep_email?` <span class="tag ok">👤 ${esc(repName(c.rep_email))}</span>`:""}</div><div class="s">${esc(c.email)}</div></div><button class="btn small" data-act="editLeadCo" data-id="${esc(c.id)}">Edit</button></div>`).join("")}</div>`:`<p class="small muted" style="margin:0">No lead companies yet.</p>`}
+  return `${S.leadCos.length?`<div class="list">${S.leadCos.map(c=>`<div class="li"><div class="grow"><div class="t">${esc(c.name)} ${c.active?"":`<span class="tag bad">Off</span>`}${c.rep_email?` <span class="tag ok">👤 ${esc(repName(c.rep_email))}</span>`:c.auto_route!==false?` <span class="tag ok">📍 Automatic</span>`:""}</div><div class="s">${esc(c.email)}</div></div><button class="btn small" data-act="editLeadCo" data-id="${esc(c.id)}">Edit</button></div>`).join("")}</div>`:`<p class="small muted" style="margin:0">No lead companies yet.</p>`}
     <button class="btn" data-act="editLeadCo" data-id="">+ Add lead company</button>`;
 }
 function editLeadCo(id){
@@ -1696,8 +1714,8 @@ function editLeadCo(id){
   openModal(`<h2>${c.id?"Edit lead company":"Add lead company"}</h2>
     <div class="field"><label for="lc-name">Company name</label><input class="input" id="lc-name" value="${esc(c.name)}" placeholder="Shows as the lead source"></div>
     <div class="field"><label for="lc-email">Login email</label><input class="input" id="lc-email" type="email" value="${esc(c.email)}" ${c.id?"readonly":""}></div>
-    <div class="field"><label for="lc-rep">Their leads go to</label><select class="input" id="lc-rep">${[["","Me (I assign them)"],...salesmen().map(e=>[String(e.email).toLowerCase(), e.name||e.email])].map(([v,l])=>`<option value="${esc(v)}" ${v===String(c.rep_email||"").toLowerCase()?"selected":""}>${esc(l)}</option>`).join("")}</select>
-      <p class="small muted" style="margin:4px 0 0">With a salesman picked, their leads still land in New Leads, already his. He gets a notification and puts each one on his board.</p></div>
+    <div class="field"><label for="lc-rep">Their leads go to</label><select class="input" id="lc-rep">${[["__auto","Closest salesman (automatic)"],["","Me (I assign them)"],...salesmen().map(e=>[String(e.email).toLowerCase(), e.name||e.email])].map(([v,l])=>`<option value="${esc(v)}" ${v===(c.rep_email?String(c.rep_email).toLowerCase():c.auto_route===false?"":"__auto")?"selected":""}>${esc(l)}</option>`).join("")}</select>
+      <p class="small muted" style="margin:4px 0 0">Automatic: each lead goes to whoever's home base is closest to its address (Settings → Lead routing). Either way it lands in New Leads, and only that person is notified.</p></div>
     <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="lc-active" ${c.active?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Login turned on</span></label>
     <p class="small muted" style="margin:0">They can only send leads into New Leads and see the leads they sent: name, phone, address, face note, and whether you assigned it. ${c.id?"":"After saving, create their login in Supabase → Authentication → Users → Add user, with this same email."}</p>
     <div class="row"><button class="btn primary" id="lc-save">Save</button><button class="btn ghost" data-act="closeModal">Cancel</button>${c.id?`<button class="btn ghost danger" id="lc-del" style="margin-left:auto">Remove</button>`:""}</div>`, box=>{
@@ -1707,7 +1725,7 @@ function editLeadCo(id){
       if(!email || !/@/.test(email)){ toast("Add their login email"); return; }
       if(email===OWNER_EMAIL){ toast("That's your own login"); return; }
       if(!c.id && (S.employees||[]).some(e=>String(e.email).toLowerCase()===email)){ toast("That email is already an employee login"); return; }
-      const {error}=await sb.from("lead_companies").upsert({id:c.id||"co-"+rid(), email, name, active:box.querySelector("#lc-active").checked, rep_email:box.querySelector("#lc-rep").value||null, updated_at:new Date().toISOString()});
+      const {error}=await sb.from("lead_companies").upsert({id:c.id||"co-"+rid(), email, name, active:box.querySelector("#lc-active").checked, rep_email:/@/.test(box.querySelector("#lc-rep").value)?box.querySelector("#lc-rep").value:null, auto_route:box.querySelector("#lc-rep").value==="__auto", updated_at:new Date().toISOString()});
       if(error){ toast("Didn't save: "+error.message); return; }
       S.leadCos=null; closeModal(); toast("Lead company saved"); render();
     });
@@ -1739,7 +1757,7 @@ function renderLeadCo(){
         <div class="field"><label for="lc-name">Homeowner name</label><input class="input" id="lc-name" required autocomplete="off"></div>
         <div class="grid2"><div class="field"><label for="lc-phone">Phone</label><input class="input" id="lc-phone" type="tel" inputmode="tel" required></div>
           <div class="field"><label for="lc-email">Email (optional)</label><input class="input" id="lc-email" type="email" inputmode="email" autocomplete="off"></div></div>
-        <div class="field"><label for="lc-address">Property address</label><input class="input" id="lc-address" required></div>
+        <div class="field"><label for="lc-address">Property address</label><input class="input" id="lc-address" required placeholder="Street, city, ZIP"></div>
         <div class="field"><span class="label" style="font-size:12px">What do they need?</span><div class="chips">${[["roofing","Roofing"],["other","Other work"],["","Not sure"]].map(([v,l],i)=>`<button type="button" class="chip" data-pick="w" data-v="${v}" aria-pressed="${i===0}">${l}</button>`).join("")}</div></div>
         <div class="field"><label for="lc-appt">Appointment (optional)</label><input class="input" id="lc-appt" type="datetime-local" step="900"></div>
         <div class="field"><label for="lc-face">Short note (shows on the lead card)</label><input class="input" id="lc-face" maxlength="120" placeholder="e.g. Hail damage, wants an inspection"></div>
@@ -2065,6 +2083,11 @@ function editEmployee(email){
     <div class="field"><span class="label" style="font-size:12px">What they can do</span>
       <div class="list" id="em-perms">${PERMS.map(([k,l])=>`<label class="li" style="cursor:pointer;gap:12px"><input type="checkbox" data-perm="${k}" ${perms[k]?"checked":""} style="width:22px;height:22px;accent-color:var(--red)"><span class="grow">${esc(l)}</span></label>`).join("")}</div></div>
     <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="em-active" ${e.active?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Login turned on</span></label>
+    <div class="panel stack" style="gap:8px;padding:12px"><span class="label" style="font-size:12px">New leads from lead companies</span>
+      <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="em-auto" ${e.auto_leads?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Gets leads automatically when his home base is the closest</span></label>
+      <div class="field"><label for="em-base">Home base</label><input class="input" id="em-base" value="${esc(e.home_base||"")}" placeholder="City, state (e.g. Aubrey, TX)"></div>
+      ${e.home_status?`<p class="small ${/^📍/.test(e.home_status)?"muted":""}" style="margin:0">${esc(e.home_status)}</p>`:""}
+    </div>
     <div class="panel stack" style="gap:8px;padding:12px"><span class="label" style="font-size:12px">Commission</span>
       <div class="grid2">
         <div class="field"><label for="em-comm">Percent</label><input class="input num" id="em-comm" type="number" inputmode="decimal" min="0" max="100" step="0.5" value="${e.commission_pct??""}" placeholder="None"></div>
@@ -2086,10 +2109,10 @@ function editEmployee(email){
       if(email===OWNER_EMAIL){ toast("That's your own login"); return; }
       const p={}; box.querySelectorAll("[data-perm]").forEach(c=>{ if(c.checked) p[c.dataset.perm]=true; });
       if(!["b_roofing","b_granite","b_other"].some(k=>p[k])){ toast("Pick at least one board"); return; }
-      const rowE={email, name, perms:p, active:box.querySelector("#em-active").checked, cal_on:box.querySelector("#em-cal").checked, commission_pct:box.querySelector("#em-comm").value===""?null:Math.min(100,Math.max(0,n(box.querySelector("#em-comm").value))), commission_basis:box.querySelector("#em-commb").value, cal_id:box.querySelector("#em-calid").value.trim().toLowerCase()||null,notify_topic:e.notify_topic||("rh-e-"+Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>b.toString(36).padStart(2,"0")).join("").slice(0,16)), updated_at:new Date().toISOString()};
+      const rowE={email, name, perms:p, active:box.querySelector("#em-active").checked, cal_on:box.querySelector("#em-cal").checked, commission_pct:box.querySelector("#em-comm").value===""?null:Math.min(100,Math.max(0,n(box.querySelector("#em-comm").value))), commission_basis:box.querySelector("#em-commb").value, home_base:box.querySelector("#em-base").value.trim()||null, auto_leads:box.querySelector("#em-auto").checked, cal_id:box.querySelector("#em-calid").value.trim().toLowerCase()||null,notify_topic:e.notify_topic||("rh-e-"+Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>b.toString(36).padStart(2,"0")).join("").slice(0,16)), updated_at:new Date().toISOString()};
       let {error}=await sb.from("employees").upsert(rowE);
       /* before notifications-setup.sql there are no calendar columns: save the rest */
-      if(error && /cal_(on|id)|commission_/.test(error.message||"")){ delete rowE.cal_on; delete rowE.cal_id; delete rowE.commission_pct; delete rowE.commission_basis; ({error}=await sb.from("employees").upsert(rowE)); }
+      if(error && /cal_(on|id)|commission_|home_base|auto_leads/.test(error.message||"")){ delete rowE.cal_on; delete rowE.cal_id; delete rowE.commission_pct; delete rowE.commission_basis; delete rowE.home_base; delete rowE.auto_leads; ({error}=await sb.from("employees").upsert(rowE)); }
       if(error){ toast("Didn't save: "+error.message); return; }
       S.employees=null; closeModal(); toast("Employee saved"); render();
     });
@@ -2110,6 +2133,10 @@ function settingsView(){
     <div class="panel stack"><h3 class="sec">Lead companies</h3>
       <p class="small muted" style="margin:0">Companies that send you leads. Their leads land in <b>New Leads</b> for you to assign. They only see the leads they sent: name, phone, address, face note, and whether you assigned it.</p>
       ${leadCosPanel()}
+    </div>
+    <div class="panel stack"><h3 class="sec">Lead routing</h3>
+      <p class="small muted" style="margin:0">Leads from lead companies set to <b>Automatic</b> go to whoever's home base is closest to the address. Too far from everyone, or an address that can't be found: it waits in New Leads for you.</p>
+      ${routingPanel()}
     </div>
     <div class="panel stack"><h3 class="sec">Lead partners</h3>
       <p class="small muted" style="margin:0">A split only applies to jobs whose <b>lead source</b> is that partner. Set the percentage and whether it comes off profit or the contract price. You can override it on any single job. Only you see this.</p>
@@ -2902,11 +2929,13 @@ function editPartner(id){
 /* ---------- actions ---------- */
 const ACT = {
   trade:b=>{ S.trade=b.dataset.v; S.view="board"; S.openJob=null; try{localStorage.setItem("rh-trade",S.trade);}catch(e){} render(); },
-  view:b=>{ S.view=b.dataset.v; S.openJob=null; if(S.view==="settings"){ S.usage=undefined; S.employees=null; S.leadCos=null; S.pushPhones=undefined; } render(); window.scrollTo(0,0); },
+  view:b=>{ S.view=b.dataset.v; S.openJob=null; if(S.view==="settings"){ S.usage=undefined; S.employees=null; S.leadCos=null; S.pushPhones=undefined; S.routing=undefined; } render(); window.scrollTo(0,0); },
   assignLead:b=>assignLead(b.dataset.id||S.openJob),
   rejectLead:b=>rejectLead(b.dataset.id||S.openJob),
   inboxPeriod:b=>{ S.inboxPeriod=b.dataset.v; render(); },
   editLeadCo:b=>editLeadCo(b.dataset.id),
+  saveRouting:async()=>{ const {error}=await sb.rpc("save_route_settings", {p_base:$("#rt-base").value, p_on:$("#rt-on").checked, p_miles:n($("#rt-miles").value)||150});
+    if(error){ toast("Didn't save: "+error.message); return; } S.routing=undefined; render(); toast("Saved. Looking up the place…"); setTimeout(()=>{ S.routing=undefined; renderSoon(); }, 6000); },
   open:b=>{ if($("#modal").innerHTML) closeModal(); S.openJob=b.dataset.id; S.jobTab="info"; render(); },
   close:()=>{ S.openJob=null; render(); },
   jtab:b=>{ S.jobTab=b.dataset.v; render(); const sh=$("#sheet .sheet"); if(sh) sh.scrollTop=0; },
@@ -3064,7 +3093,7 @@ const ACT = {
 const NEED = {approveDel:"owner", denyDel:"edit", stage:"edit", nextStage:"edit", convertBoard:"edit", scanContract:"files", toggleSigned:"edit", toggleBuilt:"edit", setPath:"edit", ackAttn:"edit", addNote:"edit", logCall:"edit", logEmail:"edit",
   reopen:"edit", addPayPhoto:"payments", addPayment:"payments", makeReceipt:"payments", addExpense:"expenses", estToContract:"money", addPayout:"owner", editPartner:"owner",
   backupJson:"owner", backupCsv:"owner", editEmployee:"owner", editContact:"owner", subProfile:"owner", quickAdd:"addLeads",
-  assignLead:"edit", rejectLead:"owner", editLeadCo:"owner", approveItemDel:"owner", denyItemDel:"owner"};
+  assignLead:"edit", rejectLead:"owner", editLeadCo:"owner", saveRouting:"owner", approveItemDel:"owner", denyItemDel:"owner"};
 document.addEventListener("click", e=>{
   const a=e.target.closest("[data-act]"); if(!a) return;
   const need=NEED[a.dataset.act];

@@ -16,6 +16,8 @@ create table if not exists public.lead_companies (
 alter table public.lead_companies enable row level security;
 -- leads from this company drop into New Leads already belonging to this salesman (empty = Gabriel)
 alter table public.lead_companies add column if not exists rep_email text;
+-- no fixed salesman: send each lead to whoever is closest (lead-routing.sql, the route-lead function)
+alter table public.lead_companies add column if not exists auto_route boolean not null default true;
 
 drop policy if exists "owner full access" on public.lead_companies;
 create policy "owner full access" on public.lead_companies
@@ -67,6 +69,7 @@ begin
     'source', co.name, 'sourceOther', '', 'leadCo', co.id, 'submittedBy', co.name,
     'partnerId', '', 'splitPct', null, 'splitBasis', '', 'contract', null, 'carrier', '', 'claimNo', '', 'jobType', '',
     'lost', false, 'lostReason', '', 'lostAt', null, 'ownerEmail', lower(coalesce(co.rep_email, '')),
+    'routePending', coalesce(co.rep_email, '') = '' and coalesce(co.auto_route, true),
     'createdAt', now_ms, 'updatedAt', now_ms, 'lastContact', null, 'closedAt', null, 'driveFolderId', null,
     'notes', jsonb_build_array(jsonb_build_object('id', jid || 'n', 't', now_ms, 'kind', 'note',
       'text', 'Sent by ' || co.name || case when note <> '' then E'\n' || note else '' end)),

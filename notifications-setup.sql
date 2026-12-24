@@ -168,7 +168,8 @@ begin
     nullif(d->>'submittedBy', ''), nullif(by_email, ''), 'Someone');
 
   if tg_op = 'INSERT' then
-    if by_email <> owner and rep = '' then perform public.push_to(owner, 'New lead from ' || who || ': ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'lead-' || new.id); end if;
+    -- a lead waiting to be routed: route-lead notifies whoever gets it
+    if by_email <> owner and rep = '' and coalesce(d->>'routePending', '') <> 'true' then perform public.push_to(owner, 'New lead from ' || who || ': ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'lead-' || new.id); end if;
     if rep <> '' and rep <> by_email then perform public.push_to(rep, 'New lead for you: ' || nm, public.push_job_line(d, new.trade, new.stage), new.id, 'lead-' || new.id); end if;
     return null;
   end if;
