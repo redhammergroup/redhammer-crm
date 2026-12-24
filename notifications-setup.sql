@@ -195,7 +195,7 @@ drop trigger if exists push_job_events on public.jobs;
 create trigger push_job_events after insert or update on public.jobs
   for each row execute function public.push_job_events();
 
--- ---------- appointment alarms and reminders, every 5 minutes ----------
+-- ---------- appointment alarms and reminders, every minute (so they land within a minute of the time) ----------
 -- pushFor marks what was already sent (alarmFor belongs to the ntfy alarms).
 create or replace function public.send_due_pushes()
 returns int language plpgsql security definer set search_path = public as $$
@@ -243,7 +243,7 @@ begin
 end;
 $$;
 revoke all on function public.send_due_pushes() from public, anon, authenticated;
-select cron.schedule('rh-push', '*/5 * * * *', $cron$select public.send_due_pushes()$cron$);
+select cron.schedule('rh-push', '* * * * *', $cron$select public.send_due_pushes()$cron$);
 
 -- ---------- each salesman's appointments on his own Google Calendar ----------
 -- The owner turns it on per employee in the CRM; the employee shares his Google Calendar with the
