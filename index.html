@@ -367,7 +367,7 @@ const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Rename files";
+const APP_VERSION = "Dec 24 · Salesmen edit their own columns";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -394,23 +394,49 @@ S.colOrderLocal={}; try{ S.colOrderLocal=JSON.parse(localStorage.getItem("rh-col
 /* column order: the owner's order is saved to the account (every device); employees keep their own on their device */
 /* columns the owner can rename, add and delete. A job stores the column's key, which never changes,
    so renaming is instant and built-in behavior (Appointment alarms, Denied paths, Complete = closed) keeps working. */
-const stageCfg = (k, trade) => ((S.settings[k]||{})[trade]) || (k==="stageLabels" ? {} : []);
-const stageLabel = (trade, key) => stageCfg("stageLabels", trade)[key] || key;
+/* Whose columns: a salesman's own (boards table) once he's changed that board, else Gabriel's (settings).
+   On a board screen: the salesman himself, or the salesman Gabriel picked in Pipeline. On a lead: its salesman.
+   S.boardCtx (set while drawing a lead) overrides it. */
+const BOARD_KEYS = ["stageLabels","customStages","removedStages","colOrder"];
+const boardOwner = () => S.boardCtx!==undefined ? S.boardCtx
+  : isSalesman() ? myEmail()
+  : S.mode==="owner" && S.pipeline && S.pipeline!=="__none" ? S.pipeline : "";
+const hasBoard = (email, trade) => { const b=email && (S.boards||{})[String(email).toLowerCase()]; return !!(b && b.stageLabels && b.stageLabels[trade]!==undefined); };
+const boardOf = j => { const e=String(j&&j.ownerEmail||"").toLowerCase(); return hasBoard(e, j&&j.trade) ? e : ""; };
+const canEditCols = () => S.mode==="owner" || isSalesman();
+const stageCfg = (k, trade) => { const e=boardOwner(), b=e && (S.boards||{})[e], mine=b && b[k] && b[k][trade];
+  return mine!==undefined && mine!==null ? mine : ((S.settings[k]||{})[trade]) || (k==="stageLabels" ? {} : []); };
+/* a column a salesman added on his own board still shows its name everywhere (his renames of the standard ones stay his) */
+const stageLabel = (trade, key) => stageCfg("stageLabels", trade)[key]
+  || (!(STAGES[trade]||[]).includes(key) ? Object.values(S.boards||{}).map(b=>((b.stageLabels||{})[trade]||{})[key]).find(Boolean) : "")
+  || ((S.settings.stageLabels||{})[trade]||{})[key] || key;
 const stageList = trade => [...(STAGES[trade]||[]).filter(st=>!stageCfg("removedStages",trade).includes(st)), ...stageCfg("customStages",trade)];
 const lockedStage = (trade, key) => key==="Lead" || key===CLOSED[trade] || (trade==="roofing" && key==="Appointment");
 function colOrder(trade, ownerOnly){
-  const local=!ownerOnly && S.colOrderLocal[trade];
+  const local=!ownerOnly && !canEditCols() && S.colOrderLocal[trade];
   /* an employee's own order is laid over the owner's, so columns the owner adds land in the owner's spot */
-  const base = local ? colOrder(trade, true) : stageList(trade), saved = local || ((S.settings.colOrder||{})[trade]);
+  const base = local ? colOrder(trade, true) : stageList(trade), saved = local || stageCfg("colOrder", trade);
   if(!Array.isArray(saved) || !saved.length) return base.slice();
   const out=saved.filter(st=>base.includes(st));
   base.forEach((st,i)=>{ if(!out.includes(st)){ const prev=base.slice(0,i).reverse().find(p=>out.includes(p)); out.splice(prev?out.indexOf(prev)+1:0, 0, st); } });
   return out;
 }
+/* saves column changes to whoever's columns are on screen: a salesman's row in boards, or Gabriel's settings.
+   A salesman's first change copies the whole current board, so from then on it's all his. */
+async function saveBoard(trade, patch){
+  const e=boardOwner();
+  if(!e){ await saveSettings(patch); return; }
+  const cur=(S.boards||{})[e]||{}, next={...cur};
+  const now={stageLabels:stageCfg("stageLabels",trade), customStages:stageCfg("customStages",trade), removedStages:stageCfg("removedStages",trade), colOrder:colOrder(trade,true)};
+  for(const k of BOARD_KEYS) next[k]={...(cur[k]||{}), [trade]: (patch[k] && patch[k][trade]!==undefined) ? patch[k][trade] : now[k]};
+  S.boards={...(S.boards||{}), [e]:next}; renderSoon();
+  const {error}=await sb.from("boards").upsert({email:e, data:next, updated_at:new Date().toISOString()});
+  if(error) toast("Columns didn't save: "+error.message);
+}
 function saveColOrder(trade, order){
-  if(S.mode==="owner"){
+  if(canEditCols()){
     delete S.colOrderLocal[trade];
-    saveSettings({colOrder:{...(S.settings.colOrder||{}), [trade]:order}});
+    saveBoard(trade, {colOrder:{[trade]:order}});
   } else S.colOrderLocal[trade]=order;
   try{ localStorage.setItem("rh-colorder", JSON.stringify(S.colOrderLocal)); }catch(e){}
   render();
@@ -923,7 +949,7 @@ function convertBoard(to){
   });
 }
 function colSort(stage){
-  const key=S.trade+"|"+stage, cur=S.colSort[key]||"", owner=S.mode==="owner", locked=lockedStage(S.trade, stage);
+  const key=S.trade+"|"+stage, cur=S.colSort[key]||"", owner=canEditCols(), locked=lockedStage(S.trade, stage);
   openModal(`<h2>${esc(stageLabel(S.trade,stage))}</h2>
     ${owner?`<div class="row" style="gap:6px;flex-wrap:wrap">
       <button class="btn small" type="button" id="cs-rename">✏️ Rename</button>
@@ -944,7 +970,7 @@ function colSort(stage){
       closeModal(); render(); });
   });
 }
-/* ----- column editing (owner only; saved to the account, so every device and employee sees it) ----- */
+/* ----- column editing: Gabriel's columns (settings) or a salesman's own (boards), saved to the account ----- */
 function nameTaken(trade, name, except){
   const t=name.trim().toLowerCase();
   return colOrder(trade).some(k=>k!==except && stageLabel(trade,k).trim().toLowerCase()===t);
@@ -965,7 +991,7 @@ function renameColumn(trade, key){
     if(!v) return "Type a name.";
     if(nameTaken(trade, v, key)) return "Another column already has that name.";
     const labels={...stageCfg("stageLabels",trade)}; if(v===key) delete labels[key]; else labels[key]=v;
-    saveSettings({stageLabels:{...(S.settings.stageLabels||{}), [trade]:labels}});
+    saveBoard(trade, {stageLabels:{[trade]:labels}});
     closeModal(); toast("Renamed to "+v);
   });
 }
@@ -979,18 +1005,18 @@ function addColumn(trade, afterKey){
     const key = back || ("c_"+rid());
     if(!back) labels[key]=v; else if(v!==back) labels[key]=v; else delete labels[key];
     const order=colOrder(trade).filter(k=>k!==key); const at=afterKey ? order.indexOf(afterKey)+1 : order.length; order.splice(at<=0?order.length:at, 0, key);
-    saveSettings({
-      removedStages:{...(S.settings.removedStages||{}), [trade]:removed.filter(k=>k!==key)},
-      customStages:{...(S.settings.customStages||{}), [trade]:back?custom:[...custom, key]},
-      stageLabels:{...(S.settings.stageLabels||{}), [trade]:labels},
-      colOrder:{...(S.settings.colOrder||{}), [trade]:order}
+    saveBoard(trade, {
+      removedStages:{[trade]:removed.filter(k=>k!==key)},
+      customStages:{[trade]:back?custom:[...custom, key]},
+      stageLabels:{[trade]:labels},
+      colOrder:{[trade]:order}
     });
     closeModal(); toast("Added "+v);
   });
 }
 function deleteColumn(trade, key){
   if(lockedStage(trade,key)){ toast("That column can't be deleted"); return; }
-  const jobs=Object.values(S.jobs).filter(j=>j.trade===trade && j.stage===key);
+  const who=boardOwner(), jobs=Object.values(S.jobs).filter(j=>j.trade===trade && j.stage===key && boardOf(j)===who);
   const others=colOrder(trade).filter(k=>k!==key), label=stageLabel(trade,key);
   openModal(`<h2>Delete "${esc(label)}"?</h2>
     ${jobs.length?`<p class="muted" style="margin:0">${jobs.length} job${jobs.length>1?"s are":" is"} in this column${jobs.some(j=>j.lost)?" (including lost leads)":""}. Move ${jobs.length>1?"them":"it"} to:</p>
@@ -1002,11 +1028,11 @@ function deleteColumn(trade, key){
       const to=box.querySelector("#dc-to")?.value || "Lead";
       for(const j of jobs){ await mutateJob(j.id, x=>{ x.stage=to; x.closedAt = to===CLOSED[x.trade] ? (x.closedAt||Date.now()) : null; x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"stage",text:`Moved to ${stageLabel(trade,to)} (column "${label}" was deleted)`}); }); }
       const custom=stageCfg("customStages",trade), isCustom=custom.includes(key), labels={...stageCfg("stageLabels",trade)}; delete labels[key];
-      await saveSettings({
-        customStages:{...(S.settings.customStages||{}), [trade]:custom.filter(k=>k!==key)},
-        removedStages:{...(S.settings.removedStages||{}), [trade]:isCustom?stageCfg("removedStages",trade):[...stageCfg("removedStages",trade), key]},
-        stageLabels:{...(S.settings.stageLabels||{}), [trade]:labels},
-        colOrder:{...(S.settings.colOrder||{}), [trade]:others}
+      await saveBoard(trade, {
+        customStages:{[trade]:custom.filter(k=>k!==key)},
+        removedStages:{[trade]:isCustom?stageCfg("removedStages",trade):[...stageCfg("removedStages",trade), key]},
+        stageLabels:{[trade]:labels},
+        colOrder:{[trade]:others}
       });
       delete S.colSort[trade+"|"+key]; try{ localStorage.setItem("rh-colsort", JSON.stringify(S.colSort)); }catch(e){}
       closeModal(); toast(`Deleted "${label}"`);
@@ -1466,13 +1492,13 @@ function boardCols(){
   const order = colOrder(S.trade);
   /* safety net: a job sitting in a column that no longer exists still shows up */
   jobs.forEach(j=>{ if(j.stage && !order.includes(j.stage)) order.push(j.stage); });
-  const addTile = S.mode==="owner" ? `<button class="col addcol" data-act="addColumn" aria-label="Add a column">＋ Add column</button>` : "";
+  const addTile = canEditCols() ? `<button class="col addcol" data-act="addColumn" aria-label="Add a column">＋ Add column</button>` : "";
   const cols = order.map(st=>{
     const sk = S.colSort[S.trade+"|"+st] || "";
     const list = jobs.filter(j=>j.stage===st).sort(colSortFns[sk] || (st==="Appointment" ? colSortFns.appt : (a,b)=>attnSort(a,b) || ((b.lastContact||b.createdAt)-(a.lastContact||a.createdAt))));
     const sum = list.reduce((a,j)=>a+n(j.contract),0);
     return `<section class="col${st==="Payment Needed"?" paycol":""}${st==="Hot Lead"?" hotcol":""}" data-stage="${esc(st)}" aria-label="${esc(stageLabel(S.trade,st))}">
-      <div class="colhead"><span class="colgrip" title="Drag to move this column" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14"><g fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g></svg></span><h2${S.mode==="owner"?` class="renamable" data-act="renameCol" data-v="${esc(st)}" title="Tap to rename"`:""}>${st==="Hot Lead"?"🔥 ":""}${esc(stageLabel(S.trade,st))}${S.mode==="owner"?`<span class="pen" aria-hidden="true">✎</span>`:""}</h2><span class="ct">${list.length}</span>${sum&&can("money")?`<span class="sum num">${money(sum)}</span>`:""}
+      <div class="colhead"><span class="colgrip" title="Drag to move this column" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14"><g fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g></svg></span><h2${canEditCols()?` class="renamable" data-act="renameCol" data-v="${esc(st)}" title="Tap to rename"`:""}>${st==="Hot Lead"?"🔥 ":""}${esc(stageLabel(S.trade,st))}${canEditCols()?`<span class="pen" aria-hidden="true">✎</span>`:""}</h2><span class="ct">${list.length}</span>${sum&&can("money")?`<span class="sum num">${money(sum)}</span>`:""}
         <button class="colsort${sk?" on":""}" data-act="colSort" data-v="${esc(st)}" aria-label="Sort or edit ${esc(stageLabel(S.trade,st))}${sk?": "+esc((COL_SORTS.find(x=>x[0]===sk)||[])[1]||""):""}" title="Sort or edit this column"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z" fill="${sk?"currentColor":"none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button></div>
       ${list.map(cardHTML).join("") || (st==="Lead" && !jobs.length ? `<div class="empty-col">No ${tradeName(S.trade).toLowerCase()} leads yet. Tap + to add your first one.</div>` : `<div class="empty-col">Nothing here</div>`)}
     </section>`;
@@ -2015,8 +2041,6 @@ function settingsView(){
       <div class="row"><button class="btn primary" data-act="backupJson">Download full backup</button><button class="btn" data-act="backupCsv">Customer list (Excel)</button></div>
       <p class="small muted" style="margin:0">The full backup saves every job, customer, note, expense, payment and setting to one file on this device. Photos and PDFs stay in your database. Once a month is plenty.</p>
     </div>
-    ${(S.settings.deletedLog||[]).length?`<details class="panel"><summary class="sec" style="font-family:var(--f-display);font-weight:700;letter-spacing:.08em;text-transform:uppercase;cursor:pointer">Deleted forever · ${(S.settings.deletedLog||[]).length}</summary>
-      <div class="list" style="margin-top:8px">${(S.settings.deletedLog||[]).map(x=>`<div class="li"><div class="grow"><div class="t">${esc(x.name||"No name")}</div><div class="s">${fdate(x.at)} · ${esc(x.reason||"")}${x.note?" · "+esc(x.note):""}${x.phone?" · "+esc(x.phone):""}</div></div></div>`).join("")}</div></details>`:""}
     <p class="small muted" style="margin:0">App version ${APP_VERSION}</p>
     <div class="panel stack"><h3 class="sec">Account</h3>
       <p class="small muted" style="margin:0">Signed in as ${esc(session?.user?.email||"")}. Photos, receipts and documents are stored privately in your Red Hammer database.</p>
@@ -2035,6 +2059,9 @@ function renderSheet(){
   const el=$("#sheet");
   const j = S.openJob && S.jobs[S.openJob];
   if(!j){ el.innerHTML=""; if(S.openJob && S.ready){ S.openJob=null; } return; }
+  S.boardCtx=boardOf(j); try{ renderSheetFor(el, j); } finally { S.boardCtx=undefined; }
+}
+function renderSheetFor(el, j){
   const c = calc(j);
   const scrollY = el.firstElementChild ? el.firstElementChild.scrollTop : 0;
   const tabs=[["info","Info"],["money","Money"],["notes","Notes"],["files","Files"]].filter(([k])=>(k!=="money"||can("money"))&&(k!=="files"||can("files")));
@@ -2816,8 +2843,8 @@ const ACT = {
     toast(owner?"Request denied. The lead stays.":"Request cancelled"); },
   scanContract:()=>scanContract(),
   colSort:b=>colSort(b.dataset.v),
-  renameCol:b=>renameColumn(S.trade, b.dataset.v),
-  addColumn:()=>addColumn(S.trade, null),
+  renameCol:b=>{ if(canEditCols()) renameColumn(S.trade, b.dataset.v); },
+  addColumn:()=>{ if(canEditCols()) addColumn(S.trade, null); },
   editEmployee:b=>editEmployee(b.dataset.id),
   newReminder:b=>newReminder(b.dataset.id || (S.view!=="reminders" || S.openJob ? S.openJob : null)),
   remDone:b=>{ setRem(b.dataset.job, b.dataset.item, r=>{ r.done=true; r.doneAt=Date.now(); }); toast("Done"); },
@@ -2942,7 +2969,7 @@ const ACT = {
   pushTest:async()=>{ const {error}=await sb.rpc("push_test"); toast(error?"Couldn't send: "+error.message:"Test sent. It should pop up in a few seconds."); },
   pushNudgeOff:()=>{ try{ localStorage.setItem("rh-push-nudge-off","1"); }catch(e){} render(); },
 };
-const NEED = {addColumn:"owner", renameCol:"owner", approveDel:"owner", denyDel:"edit", stage:"edit", nextStage:"edit", convertBoard:"edit", scanContract:"files", toggleSigned:"edit", toggleBuilt:"edit", setPath:"edit", ackAttn:"edit", addNote:"edit", logCall:"edit", logEmail:"edit",
+const NEED = {approveDel:"owner", denyDel:"edit", stage:"edit", nextStage:"edit", convertBoard:"edit", scanContract:"files", toggleSigned:"edit", toggleBuilt:"edit", setPath:"edit", ackAttn:"edit", addNote:"edit", logCall:"edit", logEmail:"edit",
   reopen:"edit", addPayPhoto:"payments", addPayment:"payments", makeReceipt:"payments", addExpense:"expenses", estToContract:"money", addPayout:"owner", editPartner:"owner",
   backupJson:"owner", backupCsv:"owner", editEmployee:"owner", editContact:"owner", subProfile:"owner", quickAdd:"addLeads",
   assignLead:"edit", rejectLead:"owner", editLeadCo:"owner", approveItemDel:"owner", denyItemDel:"owner"};
@@ -3167,6 +3194,12 @@ function loadAll(){
 }
 const liveOk = () => { S.offline=false; S.ready=true; S.dbOk=true; S.dbErr=""; };
 const takeJobs = rows => { const m={}; (rows||[]).forEach(r=>{ const j={...r.data, id:r.id}; if(!mineOnly(j)) return; m[r.id]=j; VER[r.id]=r.updated_at; }); return m; };
+/* each salesman's own columns (boards-setup.sql); missing table or row = Gabriel's columns */
+async function loadBoards(){
+  if(S.mode!=="owner" && !isSalesman()){ S.boards={}; return; }
+  const {data, error}=await sb.from("boards").select("email,data");
+  S.boards={}; if(!error) (data||[]).forEach(r=>{ S.boards[String(r.email).toLowerCase()]=r.data||{}; });
+}
 async function loadLive(){
   if(!S.mode || S.offline){
     const email=String(session?.user?.email||"").toLowerCase();
@@ -3195,6 +3228,7 @@ async function loadLive(){
     S.jobs=takeJobs(jr.data);
     if(st.data && st.data.data) S.settings={...DEFAULT_SETTINGS, ...st.data.data};
     if(!myTrades().some(([k])=>k===S.trade) && myTrades().length) S.trade=myTrades()[0][0];
+    await loadBoards();
     liveOk(); render(); return;
   }
   if(S.mode==="leadco"){
@@ -3211,6 +3245,7 @@ async function loadLive(){
   if(jr.error) throw jr.error;
   const m=takeJobs(jr.data), fix=(jr.data||[]).filter(r=>((partnerFor(m[r.id])||{}).id||null)!==(r.partner_id||null)).map(r=>m[r.id]);
   S.jobs=m; if(st.data && st.data.data) S.settings={...DEFAULT_SETTINGS, ...st.data.data};
+  await loadBoards();
   liveOk(); render(); loadEmployees();
   /* Other board renamed stages: old Complete -> In Progress, old Paid -> Complete */
   /* Granite board folded into Retail ("other"): move any granite jobs over, keeping "Granite" as the job type */
