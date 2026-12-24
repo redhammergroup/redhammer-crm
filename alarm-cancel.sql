@@ -1,3 +1,5 @@
+-- RETIRED: this cancelled queued ntfy alarms. The CRM's own notifications replaced it (notifications-setup.sql), and ntfy-off.sql
+-- turns it off. Don't run this again unless you want ntfy back.
 -- Red Hammer CRM: cancel a queued "Appointment in 1 hour" phone alarm when it's no longer right:
 -- the appointment time is changed or cleared, the job is marked dead, or the job is deleted.
 -- The app saves each scheduled alarm's id as data.alarmMsg (and its topic as data.alarmTopic);

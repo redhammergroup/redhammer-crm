@@ -1,3 +1,5 @@
+-- RETIRED: this sent appointment and reminder alarms through ntfy. The CRM's own notifications replaced it (notifications-setup.sql), and ntfy-off.sql
+-- turns it off. Don't run this again unless you want ntfy back.
 -- Red Hammer CRM: send appointment alarms and reminders from the database every 5 minutes,
 -- so they arrive even when nobody has the app open. Paste into Supabase > SQL Editor, then Run. Safe to run again.
 -- The app still schedules alerts ahead of time when it's open; both mark "alarmFor", so nothing is sent twice.

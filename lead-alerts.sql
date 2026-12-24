@@ -1,3 +1,5 @@
+-- RETIRED: this sent new-lead alerts through ntfy. The CRM's own notifications replaced it (notifications-setup.sql), and ntfy-off.sql
+-- turns it off. Don't run this again unless you want ntfy back.
 -- Red Hammer CRM: push alert to Gabriel's phone for every new lead, no matter who adds it
 -- (salesmen, employees, Tony or another partner). Leads Gabriel adds himself don't alert him.
 -- Sent by the database itself, so it works even when nobody has the app open.

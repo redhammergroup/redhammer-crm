@@ -364,11 +364,10 @@ const attnSort = (a,b) => (needsAttn(b)-needsAttn(a)) || (ageLevel(b)-ageLevel(a
 const DRIVE = "Google Drive";
 const DEFAULT_SETTINGS = {partners:[], receiptNo:0};
 const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
-const NTFY = "https://ntfy.sh/";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · See who has notifications on";
+const APP_VERSION = "Dec 24 · CRM notifications only (ntfy removed)";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -1167,11 +1166,6 @@ function remindersView(){
     ${done.length?`<details class="panel"><summary class="label" style="cursor:pointer">Done recently · ${done.length}</summary><div class="list">${done.map(remRow).join("")}</div></details>`:""}
   </div>`;
 }
-function myTopic(){ return S.mode==="owner" ? S.settings.notifyTopic : (S.me && S.me.notify_topic) || null; }
-async function scheduleReminder(j, r){
-  const topic=myTopic(), now=Date.now(); if(!topic || r.at < now+30e3 || r.at-now > MAX_AHEAD) return false;
-  return pushAlert(topic, {title:`Reminder: ${j.name||"customer"}`, message:`${r.text||"Reach back out"}${j.phone?"\n"+j.phone:""}${j.address?"\n"+j.address:""}`, at:r.at, priority:5, tags:"alarm_clock"});
-}
 function newReminder(jobId){
   const pick=!jobId, d=new Date(); d.setDate(d.getDate()+1); d.setHours(9,0,0,0);
   const jobs=Object.values(S.jobs).filter(j=>!j.lost).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
@@ -1198,18 +1192,10 @@ function newReminder(jobId){
       const v=box.querySelector("#rm-at").value; if(!v){ toast("Pick a date and time"); return; }
       const who=box.querySelector("#rm-for").value||myEmail(), mine=who===myEmail();
       const r={id:rid(), at:new Date(v).getTime(), text:box.querySelector("#rm-text").value.trim()||"Reach back out", by:myEmail(), for:who, done:false, alarmFor:null, createdAt:Date.now()};
-      const j=S.jobs[jid]; if(mine && await scheduleReminder(j, r)) r.alarmFor=r.at; /* someone else's: their CRM notification (and their own phone) handles it */
       mutateJob(jid, x=>{ x.reminders=x.reminders||[]; x.reminders.push(r); x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`Reminder${mine?"":" for "+personName(who)} set for ${fdtLong(r.at)}: ${r.text}`}); });
       closeModal(); toast((mine?"Reminder set for ":"Reminder for "+personName(who)+" set for ")+fdtLong(r.at));
     });
   });
-}
-async function sweepReminders(){
-  if(!myTopic()) return;
-  for(const j of Object.values(S.jobs)) for(const r of (j.reminders||[])){
-    if(r.done || remFor(r)!==myEmail() || r.alarmFor===r.at || r.at<Date.now()+30e3 || r.at-Date.now()>MAX_AHEAD) continue;
-    if(await scheduleReminder(j, r)) await mutateJob(j.id, x=>{ const y=(x.reminders||[]).find(z=>z.id===r.id); if(y) y.alarmFor=y.at; });
-  }
 }
 function setRem(jobId, remId, fn){ mutateJob(jobId, x=>{ const r=(x.reminders||[]).find(y=>y.id===remId); if(r) fn(r); }); }
 function jobReminders(j){
@@ -1293,6 +1279,7 @@ function renderPartner(){
       <div class="s">${j.builtAt&&!j.lost?`<span class="pill built" style="font-size:11px;padding:2px 6px">🏠 Built</span> `:""}${j.signedAt&&!j.lost?`<span class="pill signed" style="font-size:11px;padding:2px 6px">✓ Signed</span> `:""}${j.lost?"Dead":esc(stageLabel(j.trade,j.stage))}${j.appointmentAt?" · 📅 "+esc(fdtLong(j.appointmentAt)):""}${j.address?" · "+esc(j.address):""}</div></div>
       <div style="text-align:right"><b class="num">${j.lost?"—":c.contract?money(c.cut):"—"}</b><div class="s small muted">${j.lost?"":paidOut(j)>=c.cut&&c.cut>0?"paid":paidOut(j)>0?money(paidOut(j))+" paid":"your share"}</div></div></div>`; }).join("")}</div></div>`).join("")
       :`<div class="emptybox"><b>No appointments yet</b>Tap <b>Set appointment</b> to book Gabriel your first one.</div>`}
+    ${pushPanel()}
     <div class="row"><button class="btn" data-act="signOut">Sign out</button></div>
   </div>`;
   renderPartnerSheet();
@@ -1328,12 +1315,9 @@ function renderPartnerForm(jobs){
       source:who, sourceOther:"", partnerId:"", splitPct:null, splitBasis:"", contract:null, carrier:v("#pl-carrier"), claimNo:v("#pl-claim"),
       lost:false, lostReason:"", lostAt:null, createdAt:now, updatedAt:now, lastContact:null, closedAt:null, appointmentAt:appt, submittedBy:who, alarmFor:null,
       notes:[{id:rid(), t:now, kind:"note", text:`Appointment booked by ${who}`+(v("#pl-notes")?"\n"+v("#pl-notes"):"")}], expenses:[], payments:[], docs:[]};
-    const topic=S.me&&S.me.notify_topic;
-    const mid = topic && appt ? await scheduleAlarm(topic, j) : false;
-    if(mid){ j.alarmFor=appt; j.alarmMsg=typeof mid==="string"?mid:null; j.alarmTopic=topic; }
     const {error}=await sb.from("jobs").insert(row(j));
     if(error){ btn.disabled=false; btn.textContent="Book appointment"; msg.style.color="var(--red)"; msg.textContent="Didn't go through: "+error.message; return; }
-    /* the "new lead" alert to Gabriel is sent by the database (lead-alerts.sql), so it can't be missed or sent twice */
+    /* the notifications (Gabriel now, both of them an hour before) come from the database (notifications-setup.sql) */
     S.jobs[j.id]=j; toast("Appointment booked"); render();
   });
 }
@@ -1593,7 +1577,7 @@ function assignLead(id){
         if(rep) x.ownerEmail=rep;
         x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"stage",text:`Assigned from New Leads to ${tradeName(to)} (${stageLabel(to,st)})${rep?" for "+repName(rep):""}`});
       });
-      closeModal(); toast(`Assigned to ${tradeName(to)}`); if(j.appointmentAt) setTimeout(sweepAlarms, 500);
+      closeModal(); toast(`Assigned to ${tradeName(to)}`);
     });
   });
 }
@@ -1864,8 +1848,9 @@ async function turnOffPush(){
   S.pushOn=false; render(); toast("Notifications are off for this phone");
 }
 function pushPanel(){
-  const what = S.mode==="owner" ? "every appointment an hour before it starts, new leads, appointments other people set, and delete requests"
-    : "your appointments an hour before they start, your reminders, and leads assigned to you";
+  const what = S.mode==="owner" ? "every appointment an hour before it starts, new leads, appointments other people set, delete requests, and when a customer opens an estimate"
+    : S.mode==="partner" ? "an alarm an hour before each appointment you book"
+    : "your appointments an hour before they start, your reminders, leads assigned to you, and when a customer opens your estimate";
   let body;
   if(!PUSH_OK) body = IS_IOS && !isStandalone()
     ? `<ol class="small" style="margin:0;padding-left:20px;display:grid;gap:4px"><li>Open this page in <b>Safari</b>.</li><li>Tap <b>Share</b>, then <b>Add to Home Screen</b>.</li><li>Open <b>Red Hammer</b> from your Home Screen, come back here and turn them on.</li></ol>`
@@ -1896,17 +1881,12 @@ function myCalPanel(){
     <p class="small muted" style="margin:0">On your phone, use the Google Calendar app (or add that Google account to your iPhone's Calendar).</p></div>`;
 }
 function employeeSettings(){
-  const t=S.me&&S.me.notify_topic;
   return `<div class="stack">
     <div class="panel stack"><h3 class="sec">Account</h3>
       <p class="small muted" style="margin:0">Signed in as ${esc(session?.user?.email||"")}${S.me&&S.me.name?" ("+esc(S.me.name)+")":""}.</p>
       <div class="row"><button class="btn" data-act="signOut">Sign out</button><button class="btn" data-act="forceUpdate">Get latest version</button></div></div>
     ${pushPanel()}
     ${myCalPanel()}
-    <div class="panel stack"><h3 class="sec">Backup alarms (ntfy app)</h3>
-      ${t?`<ol class="small" style="margin:0;padding-left:20px;display:grid;gap:4px"><li>Install the free <b>ntfy</b> app.</li><li>Tap <b>+</b> and enter: <b class="num" style="user-select:all">${esc(t)}</b></li><li>Tap <b>Subscribe</b>.</li></ol>
-        <div class="row"><button class="btn" data-act="copy" data-v="${esc(t)}">Copy topic</button><button class="btn primary" data-act="testMyAlarm">Send test alarm</button></div>`:`<p class="small muted" style="margin:0">Ask Gabriel to turn on alarms for your login.</p>`}
-    </div>
     <p class="small muted" style="margin:0">App version ${APP_VERSION}</p></div>`;
 }
 function employeesPanel(){
@@ -1999,17 +1979,6 @@ function settingsView(){
     </div>
     ${(S.settings.deletedLog||[]).length?`<details class="panel"><summary class="sec" style="font-family:var(--f-display);font-weight:700;letter-spacing:.08em;text-transform:uppercase;cursor:pointer">Deleted forever · ${(S.settings.deletedLog||[]).length}</summary>
       <div class="list" style="margin-top:8px">${(S.settings.deletedLog||[]).map(x=>`<div class="li"><div class="grow"><div class="t">${esc(x.name||"No name")}</div><div class="s">${fdate(x.at)} · ${esc(x.reason||"")}${x.note?" · "+esc(x.note):""}${x.phone?" · "+esc(x.phone):""}</div></div></div>`).join("")}</div></details>`:""}
-    <div class="panel stack"><h3 class="sec">Alarms on your phone</h3>
-      <p class="small muted" style="margin:0">Get an alarm 1 hour before every appointment, and an alert when Tony submits a lead. One-time setup:</p>
-      <ol class="small" style="margin:0;padding-left:20px;display:grid;gap:4px">
-        <li>Install the free <b>ntfy</b> app from the Play Store.</li>
-        <li>Open it, tap <b>+</b>, and enter your private topic exactly: <b class="num" style="user-select:all">${esc(S.settings.notifyTopic||"(creating…)")}</b></li>
-        <li>Tap <b>+</b> again and add the partner topic: <b class="num" style="user-select:all">${esc(S.settings.partnerTopic||"(creating…)")}</b> (1-hour alarms for Tony's bookings come here; new-lead alerts from anyone come to your private topic).</li>
-        <li>Tap <b>Send test alarm</b> below.</li>
-      </ol>
-      <div class="row"><button class="btn" data-act="copy" data-v="${esc(S.settings.notifyTopic||"")}">Copy private topic</button><button class="btn" data-act="copy" data-v="${esc(S.settings.partnerTopic||"")}">Copy partner topic</button><button class="btn primary" data-act="testAlarm">Send test alarm</button></div>
-      <p class="small muted" style="margin:0">Keep your private topic to yourself. Anyone with it could see your alerts. Partners only know the partner topic.</p>
-    </div>
     <p class="small muted" style="margin:0">App version ${APP_VERSION}</p>
     <div class="panel stack"><h3 class="sec">Account</h3>
       <p class="small muted" style="margin:0">Signed in as ${esc(session?.user?.email||"")}. Photos, receipts and documents are stored privately in your Red Hammer database.</p>
@@ -2085,7 +2054,7 @@ function jobInfo(j){
   </div>
   <div class="panel stack"><h3 class="sec"><label for="f-appointmentAt">Appointment · goes on the calendar</label>${j.submittedBy?`<span class="r pill partner" style="font-family:var(--f-body);letter-spacing:0;text-transform:none">From ${esc(j.submittedBy)}</span>`:""}</h3>
     <input class="input" id="f-appointmentAt" data-field="appointmentAt" type="datetime-local" value="${j.appointmentAt?toLocalInput(j.appointmentAt):""}">
-    <p class="small muted" style="margin:0">${j.appointmentAt?(j.alarmFor===j.appointmentAt?"Alarm set for 1 hour before.":alarmPlan(j.appointmentAt)?"Alarm will be set shortly.":j.appointmentAt>Date.now()?"The 1-hour alarm is set automatically 3 days before.":"This appointment has passed."):"Set a date and time to get an alarm 1 hour before."}</p>
+    <p class="small muted" style="margin:0">${j.appointmentAt?(j.appointmentAt>Date.now()?(j.ownerEmail?"You and the salesman on this lead get":"You get")+" a notification 1 hour before.":"This appointment has passed."):"Set a date and time to get an alarm 1 hour before."}</p>
   </div>
   <div class="panel contact">
     <h3 class="sec">Contact <span class="r small muted" style="font-family:var(--f-body);letter-spacing:0;text-transform:none;font-weight:400">last contact ${daysSince(j)===0?"today":daysSince(j)+" days ago"}</span></h3>
@@ -2383,7 +2352,7 @@ function quickAdd(){
         ownerEmail: isSalesman() ? myEmail() : (S.mode==="owner" && S.pipeline && S.pipeline!=="__none" ? S.pipeline : ""),
         notes: note?[{id:rid(), t:now, kind:"note", text:note}]:[], expenses:[], payments:[], docs:[]};
       closeModal(); toast(appt ? "Lead added with appointment" : "Lead added");
-      await createJob(j); if(appt) setTimeout(sweepAlarms, 500); /* sets the 1-hour phone alarm */
+      await createJob(j);
     });
   });
 }
@@ -2596,7 +2565,6 @@ function removeLead(id){
     box.querySelector("#rm-req")?.addEventListener("click",()=>{ const x0=reason(); if(!x0) return;
       const by=(S.me&&S.me.name)||myEmail();
       mutateJob(j.id, x=>{ x.deleteRequest={by, email:myEmail(), at:Date.now(), reason:x0.r, note:x0.note}; x.notes=x.notes||[]; x.notes.push({id:rid(),t:Date.now(),kind:"system",text:`${by} asked to delete this forever: ${x0.r}\n${x0.note}`}); });
-      if(S.settings.notifyTopic) pushAlert(S.settings.notifyTopic, {title:"Delete request", message:`${by} wants to delete ${j.name||"a lead"} forever: ${x0.r}. ${x0.note}`, priority:4, tags:"wastebasket"});
       closeModal(); toast("Sent for approval"); });
     box.querySelector("#rm-del")?.addEventListener("click",()=>{ const x0=reason(); if(!x0) return;
       const btn=box.querySelector("#rm-del");
@@ -2640,7 +2608,6 @@ function requestDelete(jobId, list, item){
       const reason=box.querySelector("#dr-note").value.trim(); if(!reason){ toast("Add a quick note on why"); box.querySelector("#dr-note").focus(); return; }
       const by=(S.me&&S.me.name)||myEmail();
       mutateJob(jobId, x=>{ x.delRequests=[...(x.delRequests||[]), {id:rid(), list, item, label:what, by, email:myEmail(), at:Date.now(), reason}]; });
-      if(S.settings.notifyTopic) pushAlert(S.settings.notifyTopic, {title:"Delete request", message:`${by} wants to delete ${what} on ${j.name||"a job"}: ${reason}`, priority:4, tags:"wastebasket"});
       closeModal(); toast("Sent for approval");
     });
   });
@@ -2796,11 +2763,10 @@ const ACT = {
   renameCol:b=>renameColumn(S.trade, b.dataset.v),
   addColumn:()=>addColumn(S.trade, null),
   editEmployee:b=>editEmployee(b.dataset.id),
-  testMyAlarm:async()=>{ const ok=await pushAlert(myTopic(),{title:"Red Hammer CRM test alarm", message:"Reminder alarms are working.", priority:5, tags:"alarm_clock"}); toast(ok?"Test alarm sent":"Couldn't reach the alarm service"); },
   newReminder:b=>newReminder(b.dataset.id || (S.view!=="reminders" || S.openJob ? S.openJob : null)),
   remDone:b=>{ setRem(b.dataset.job, b.dataset.item, r=>{ r.done=true; r.doneAt=Date.now(); }); toast("Done"); },
   remUndo:b=>{ setRem(b.dataset.job, b.dataset.item, r=>{ r.done=false; r.doneAt=null; }); },
-  remSnooze:b=>{ setRem(b.dataset.job, b.dataset.item, r=>{ r.at = Math.max(r.at, Date.now()) + 864e5; r.alarmFor=null; }); toast("Moved to tomorrow"); setTimeout(sweepReminders, 800); },
+  remSnooze:b=>{ setRem(b.dataset.job, b.dataset.item, r=>{ r.at = Math.max(r.at, Date.now()) + 864e5; r.alarmFor=null; }); toast("Moved to tomorrow"); },
   removeLead:b=>removeLead(b.dataset.id),
   makeReceipt:()=>makeReceipt(),
   sendDoc:async b=>{ const j=S.jobs[S.openJob], d=(j.docs||[]).find(x=>x.id===b.dataset.item); if(!d||!d.assetId) return;
@@ -2913,7 +2879,6 @@ const ACT = {
   },
   editPartner:b=>editPartner(b.dataset.id),
   signOut:async()=>{ await sb.auth.signOut(); },
-  testAlarm:async()=>{ const ok=await pushAlert(S.settings.notifyTopic,{title:"Red Hammer CRM test alarm", message:"Alarms are working. You'll get one 1 hour before each appointment.", priority:5, tags:"alarm_clock"}); toast(ok?"Test alarm sent. Check your phone.":"Couldn't reach the alarm service. Check your signal."); },
   ptab:b=>{ S.ptab=b.dataset.v; S.openJob=null; render(); window.scrollTo(0,0); },
   forceUpdate:()=>location.replace(location.pathname+"?v="+Date.now()),
   pushOn:()=>turnOnPush(), pushOff:()=>turnOffPush(),
@@ -2922,7 +2887,7 @@ const ACT = {
 };
 const NEED = {addColumn:"owner", renameCol:"owner", approveDel:"owner", denyDel:"edit", stage:"edit", nextStage:"edit", convertBoard:"edit", scanContract:"files", toggleSigned:"edit", toggleBuilt:"edit", setPath:"edit", ackAttn:"edit", addNote:"edit", logCall:"edit", logEmail:"edit",
   reopen:"edit", addPayPhoto:"payments", addPayment:"payments", makeReceipt:"payments", addExpense:"expenses", estToContract:"money", addPayout:"owner", editPartner:"owner",
-  backupJson:"owner", backupCsv:"owner", testAlarm:"owner", editEmployee:"owner", editContact:"owner", subProfile:"owner", quickAdd:"addLeads",
+  backupJson:"owner", backupCsv:"owner", editEmployee:"owner", editContact:"owner", subProfile:"owner", quickAdd:"addLeads",
   assignLead:"owner", rejectLead:"owner", editLeadCo:"owner", approveItemDel:"owner", denyItemDel:"owner"};
 document.addEventListener("click", e=>{
   const a=e.target.closest("[data-act]"); if(!a) return;
@@ -2970,7 +2935,6 @@ document.addEventListener("change", e=>{
   const id=S.openJob;
   mutateJob(id, x=>{
     x[f]=v;
-    if(f==="appointmentAt"){ setTimeout(sweepAlarms, 500); }
     if(f==="trade"){ if(!stageList(v).includes(x.stage)) x.stage="Lead"; x.closedAt = x.stage===CLOSED[v] ? (x.closedAt||Date.now()) : null; }
   });
   if(f==="trade"){ S.trade=v; toast("Moved to the "+tradeName(v)+" board"); }
@@ -3107,40 +3071,8 @@ function checkReturn(){
 document.addEventListener("visibilitychange", ()=>setTimeout(checkReturn, 300));
 window.addEventListener("focus", ()=>setTimeout(checkReturn, 300));
 
-/* ---------- appointment alarms & alerts (ntfy push to Gabriel's phone) ---------- */
-const ascii = t => String(t||"").normalize("NFKD").replace(/[^\x20-\x7E]/g,"").slice(0,120);
 const fdtLong = t => new Date(t).toLocaleString("en-US",{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
-async function pushAlert(topic, {title, message, at, priority=4, tags="bell"}){
-  if(!topic) return false;
-  const h={"Title":ascii(title), "Priority":String(priority), "Tags":tags, "Click":location.origin+location.pathname};
-  if(at) h["At"]=String(Math.floor(at/1000));
-  /* returns the alert's id (so a scheduled alarm can be cancelled later), or false if it didn't go through */
-  try{ const r=await fetch(NTFY+encodeURIComponent(topic), {method:"POST", headers:h, body:message}); if(!r.ok) return false;
-    const m=await r.json().catch(()=>({})); return m.id || true; }catch(e){ return false; }
-}
-const MAX_AHEAD = 71*3600e3; /* the push service holds scheduled alerts up to ~3 days */
-function alarmPlan(appt){
-  const now=Date.now(); if(!appt || appt < now+60e3) return null;
-  const at=Math.max(appt-3600e3, now+15e3);
-  return (at-now > MAX_AHEAD) ? null : at;
-}
-async function scheduleAlarm(topic, j){
-  const at=alarmPlan(j.appointmentAt); if(!at) return false;
-  return pushAlert(topic, {title:`Appointment in 1 hour: ${j.name||"customer"}`, message:`${fdtLong(j.appointmentAt)}\n${j.address||""}${j.phone?"\n"+j.phone:""}${srcLabel(j)==="Tony"?"\nLead from Tony":""}`, at, priority:5, tags:"alarm_clock"});
-}
-let sweeping=false;
-async function sweepAlarms(){
-  if(S.mode!=="owner" || sweeping || !S.settings.notifyTopic) return; sweeping=true;
-  try{
-    for(const j of Object.values(S.jobs)){
-      if(j.lost || !j.appointmentAt || j.alarmFor===j.appointmentAt || !alarmPlan(j.appointmentAt)) continue;
-      const topic=S.settings.notifyTopic, mid=await scheduleAlarm(topic, j);
-      /* alarmMsg/alarmTopic let the database cancel this alarm if the time changes or the job dies (alarm-cancel.sql) */
-      if(mid) await mutateJob(j.id, x=>{ x.alarmFor=j.appointmentAt; x.alarmMsg=typeof mid==="string"?mid:null; x.alarmTopic=topic; });
-    }
-  }finally{ sweeping=false; }
-}
-setInterval(()=>{ sweepAlarms(); sweepReminders(); if(S.view==="board" && !S.openJob && !$("#modal").innerHTML) render(); /* green "new" cards turn back after 24 hours */ }, 15*60e3);
+setInterval(()=>{ if(S.view==="board" && !S.openJob && !$("#modal").innerHTML) render(); /* green "new" cards turn back after 24 hours */ }, 15*60e3);
 async function syncPartnerAccounts(){
   if(S.mode!=="owner") return;
   const rows=S.settings.partners.filter(p=>p.email).map(p=>({email:String(p.email).trim().toLowerCase(), partner_id:p.id, name:p.name, pct:n(p.pct), basis:p.basis||"profit", notify_topic:S.settings.partnerTopic||null, updated_at:new Date().toISOString()}));
@@ -3203,7 +3135,7 @@ async function loadLive(){
     S.jobs=takeJobs(jr.data);
     if(st.data && st.data.data) S.settings={...DEFAULT_SETTINGS, ...st.data.data};
     if(!myTrades().some(([k])=>k===S.trade) && myTrades().length) S.trade=myTrades()[0][0];
-    liveOk(); render(); sweepReminders(); return;
+    liveOk(); render(); return;
   }
   if(S.mode==="leadco"){
     await loadSent(); liveOk();
@@ -3228,11 +3160,6 @@ async function loadLive(){
   for(const j of mig){ await mutateJob(j.id, x=>{ if(x.stage==="Complete") x.stage="In Progress"; else if(x.stage==="Paid") x.stage="Complete"; x.closedAt = x.stage==="Complete" ? (x.closedAt||Date.now()) : null; x.stagesV2=true; }); }
   /* keep each job's partner tag in step with its lead source (controls what the partner can see) */
   if(fix.length) await retagJobs(fix);
-  /* two alert topics: a private one for Gabriel, and a partner one that partner logins can read (only their own bookings go there).
-     Older setups shared one topic with partners; keep that one for partners and give Gabriel a fresh private one. */
-  const newTopic = () => "rh-"+Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(36).padStart(2,"0")).join("").slice(0,20);
-  if(!S.settings.partnerTopic){ await saveSettings({partnerTopic:S.settings.notifyTopic||newTopic(), notifyTopic:newTopic()}); syncPartnerAccounts(); }
-  sweepAlarms(); sweepReminders();
   const lb=S.settings.lastBackupAt; if(!S.nudged && Object.keys(S.jobs).length && (!lb || Date.now()-lb>35*864e5)){ S.nudged=true; setTimeout(()=>toast("Reminder: download a backup in Settings"), 2500); }
 }
 function estChanged(p){
@@ -3250,7 +3177,7 @@ function subscribe(){
         S.jobs[p.new.id]=nj; if(p.new.updated_at) VER[p.new.id]=p.new.updated_at;
         if(S.mode==="owner" && nj.deleteRequest && !(prev && prev.deleteRequest)) toast(`Delete request from ${nj.deleteRequest.by||"an employee"}: ${nj.name||""}`);
         if(S.mode==="owner"){ const had=new Set(((prev&&prev.delRequests)||[]).map(r=>r.id)), fresh=(nj.delRequests||[]).find(r=>!had.has(r.id)); if(fresh && prev) toast(`Delete request from ${fresh.by||"an employee"}: ${fresh.label||""}`); }
-        if(S.mode==="owner" && p.eventType==="INSERT" && p.new.data.submittedBy){ toast(p.new.trade===INBOX ? `New lead from ${p.new.data.submittedBy} in New Leads: ${p.new.data.name||""}` : `New appointment from ${p.new.data.submittedBy}: ${p.new.data.name||""}`); sweepAlarms(); } }
+        if(S.mode==="owner" && p.eventType==="INSERT" && p.new.data.submittedBy){ toast(p.new.trade===INBOX ? `New lead from ${p.new.data.submittedBy} in New Leads: ${p.new.data.name||""}` : `New appointment from ${p.new.data.submittedBy}: ${p.new.data.name||""}`); } }
       renderSoon();
     })
     /* estimates and their customer links: reload the job's list next time it shows */

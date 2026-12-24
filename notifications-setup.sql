@@ -7,7 +7,9 @@
 --   salesman on the lead  appointment in 1 hour; a lead assigned to him; an appointment someone else set on his lead
 --   whoever it's for      a reminder (and right away, when someone else set it for them)
 --   Gabriel               every appointment in 1 hour; new leads; appointments set by others; delete requests
--- The ntfy alarms keep working alongside this as a backup.
+--   a partner (Tony)      appointment in 1 hour on the jobs tagged to him
+--   Gabriel + salesman    a customer opening an estimate link (sent by the estimate-view function)
+-- These replace the ntfy alerts (ntfy-off.sql turns those off).
 
 create extension if not exists pg_net;
 create extension if not exists pg_cron;
@@ -217,15 +219,15 @@ create trigger push_job_events after insert or update on public.jobs
   for each row execute function public.push_job_events();
 
 -- ---------- appointment alarms and reminders, every minute (so they land within a minute of the time) ----------
--- pushFor marks what was already sent (alarmFor belongs to the ntfy alarms).
+-- pushFor marks what was already sent.
 create or replace function public.send_due_pushes()
 returns int language plpgsql security definer set search_path = public as $$
 declare
   owner text := 'redhammer.exteriors@gmail.com';
   now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
-  j record; d jsonb; r jsonb; rems jsonb; appt bigint; changed boolean; rep text; msg text; n int := 0;
+  j record; d jsonb; r jsonb; rems jsonb; appt bigint; changed boolean; rep text; msg text; pe text; n int := 0;
 begin
-  for j in select id, trade, stage, data from public.jobs where not lost for update skip locked loop
+  for j in select id, trade, stage, partner_id, data from public.jobs where not lost for update skip locked loop
     d := j.data; changed := false; rep := lower(coalesce(d->>'ownerEmail', ''));
 
     if (d->>'appointmentAt') ~ '^[0-9]+$' then
@@ -237,6 +239,10 @@ begin
         if rep <> '' and rep <> owner then
           perform public.push_to(rep, 'Appointment in ' || greatest(1, round((appt - now_ms) / 60000.0)) || ' min: ' || coalesce(nullif(d->>'name', ''), 'customer'), msg, j.id, 'alarm-' || j.id, true, false);
         end if;
+        -- the partner whose job it is (Tony's bookings)
+        for pe in select lower(email) from public.partner_accounts where j.partner_id is not null and partner_id = j.partner_id loop
+          perform public.push_to(pe, 'Appointment in ' || greatest(1, round((appt - now_ms) / 60000.0)) || ' min: ' || coalesce(nullif(d->>'name', ''), 'customer'), msg, j.id, 'alarm-' || j.id, true, false);
+        end loop;
         d := jsonb_set(d, '{pushFor}', d->'appointmentAt'); changed := true; n := n + 1;
       end if;
     end if;

@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
   try {
     const [link] = await sql`
       select l.token, l.title, l.customer_name, l.file_path, l.disabled, l.updated_at, l.last_alert_at,
-             j.data->>'name' as job_name
+             j.data->>'name' as job_name, l.job_id, lower(j.data->>'ownerEmail') as rep
       from public.estimate_links l left join public.jobs j on j.id = l.job_id
       where l.token = ${token}`;
     if (!link) return json({ error: "missing" }, 404);
@@ -60,17 +60,11 @@ Deno.serve(async (req) => {
       set views = views + 1, last_viewed_at = now(), last_alert_at = case when ${alertDue} then now() else last_alert_at end
       where token = ${token}`;
     if (alertDue) {
-      const [s] = await sql`select data->>'notifyTopic' as topic from public.settings where id = 1`;
-      if (s?.topic) {
-        await fetch("https://ntfy.sh", {
-          method: "POST",
-          body: JSON.stringify({
-            topic: s.topic,
-            title: `${customer || "A customer"} opened their ${link.title || "estimate"}`,
-            message: "They're looking at it now.",
-            tags: ["eyes"], click: CRM_LINK,
-          }),
-        }).catch(() => {}); // an alert problem must never stop the customer seeing their estimate
+      // a CRM notification to Gabriel and the salesman on the lead (notifications-setup.sql: push_to)
+      const title = `${customer || "A customer"} opened their ${link.title || "estimate"}`;
+      for (const who of new Set(["redhammer.exteriors@gmail.com", link.rep].filter(Boolean))) {
+        await sql`select public.push_to(${who}, ${title}, ${"They're looking at it now."}, ${link.job_id}, ${"est-" + link.job_id})`
+          .catch(() => {}); // an alert problem must never stop the customer seeing their estimate
       }
     }
 
