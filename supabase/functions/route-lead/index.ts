@@ -87,8 +87,9 @@ async function locateAddress(address: string): Promise<Place | null> {
     ...(t.city ? [() => openMeteo(t.city, t.state || "TX"), () => photon([t.city, t.state || "TX"].join(", "))] : []),
   ]);
 }
-// A home base is usually a town ("Aubrey, TX")
+// A dispatch address: a street address is looked up like a lead's; a town ("Aubrey, TX") by name
 async function locateBase(text: string): Promise<Place | null> {
+  if (/^\s*\d/.test(text)) return locateAddress(text);
   const [name, st] = text.split(",").map((x) => x.trim());
   return firstOf([() => photon(text), () => openMeteo(name, st || "TX"), () => osm({ q: text }), () => census(text)]);
 }
@@ -105,13 +106,13 @@ async function lookUpBases() {
   if (cfg) {
     let p: Place | null = null; try { p = await locateBase(cfg.owner_base); } catch (_) { return; } // all down: try next run
     await sql`update public.route_config set owner_lat = ${p?.lat ?? null}, owner_lng = ${p?.lng ?? null},
-      owner_status = ${p ? "📍 " + shortPlace(p.label) : "Couldn't find that place. Try a city and state, like Abilene, TX."} where id = 1`;
+      owner_status = ${p ? "📍 " + shortPlace(p.label) : "Couldn't find that address. Check the spelling or add the ZIP."} where id = 1`;
   }
   const emps = await sql`select email, home_base from public.employees where nullif(trim(coalesce(home_base, '')), '') is not null and home_lat is null`;
   for (const e of emps) {
     let p: Place | null = null; try { p = await locateBase(e.home_base); } catch (_) { return; }
     await sql`update public.employees set home_lat = ${p?.lat ?? null}, home_lng = ${p?.lng ?? null},
-      home_status = ${p ? "📍 " + shortPlace(p.label) : "Couldn't find that place. Try a city and state, like Aubrey, TX."}
+      home_status = ${p ? "📍 " + shortPlace(p.label) : "Couldn't find that address. Check the spelling or add the ZIP."}
       where email = ${e.email} and home_base = ${e.home_base}`;
   }
 }

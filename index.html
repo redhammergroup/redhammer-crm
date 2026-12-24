@@ -367,7 +367,7 @@ const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Leads go to the closest salesman";
+const APP_VERSION = "Dec 24 · Dispatch address for lead routing";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -1691,14 +1691,14 @@ function routingPanel(){
   if(r.err) return `<p class="small muted" style="margin:0">Lead routing isn't set up yet (lead-routing.sql).</p>`;
   const reps=(S.employees||[]).filter(e=>e.perms&&e.perms.own);
   return `<div class="grid2">
-      <div class="field"><label for="rt-base">Your home base</label><input class="input" id="rt-base" value="${esc(r.owner_base||"")}" placeholder="City, state (e.g. Abilene, TX)"></div>
+      <div class="field"><label for="rt-base">Your dispatch address</label><input class="input" id="rt-base" value="${esc(r.owner_base||"")}" placeholder="Street, city, ZIP"></div>
       <div class="field"><label for="rt-miles">Farthest a lead can be (miles)</label><input class="input num" id="rt-miles" type="number" min="5" max="1000" step="5" value="${n(r.max_miles)||150}"></div></div>
     <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="rt-on" ${r.owner_on!==false?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Leads closest to me come to me</span></label>
     ${r.owner_status?`<p class="small ${/^📍/.test(r.owner_status)?"muted":""}" style="margin:0">${esc(r.owner_status)}</p>`:""}
     <button class="btn" data-act="saveRouting">Save</button>
     <div class="list">
-      <div class="li"><div class="grow"><div class="t">You</div><div class="s">${r.owner_base?esc(r.owner_base):"No home base yet"}${r.owner_on===false?" · not taking leads":""}</div></div></div>
-      ${reps.map(e=>`<div class="li"><div class="grow"><div class="t">${esc(e.name||e.email)}</div><div class="s">${e.home_base?esc(e.home_base):"No home base yet"} · ${e.auto_leads?"takes leads":"not taking leads"}${e.home_status&&!/^📍/.test(e.home_status)?" · "+esc(e.home_status):""}</div></div><button class="btn small" data-act="editEmployee" data-id="${esc(e.email)}">Edit</button></div>`).join("")}
+      <div class="li"><div class="grow"><div class="t">You</div><div class="s">${r.owner_base?esc(r.owner_base):"No dispatch address yet"}${r.owner_on===false?" · not taking leads":""}</div></div></div>
+      ${reps.map(e=>`<div class="li"><div class="grow"><div class="t">${esc(e.name||e.email)}</div><div class="s">${e.home_base?esc(e.home_base):"No dispatch address yet"} · ${e.auto_leads?"takes leads":"not taking leads"}${e.home_status&&!/^📍/.test(e.home_status)?" · "+esc(e.home_status):""}</div></div><button class="btn small" data-act="editEmployee" data-id="${esc(e.email)}">Edit</button></div>`).join("")}
     </div>
     ${r.last_error?`<p class="small" style="margin:0;color:var(--red)">Last problem: ${esc(r.last_error)}</p>`:""}`;
 }
@@ -1715,7 +1715,7 @@ function editLeadCo(id){
     <div class="field"><label for="lc-name">Company name</label><input class="input" id="lc-name" value="${esc(c.name)}" placeholder="Shows as the lead source"></div>
     <div class="field"><label for="lc-email">Login email</label><input class="input" id="lc-email" type="email" value="${esc(c.email)}" ${c.id?"readonly":""}></div>
     <div class="field"><label for="lc-rep">Their leads go to</label><select class="input" id="lc-rep">${[["__auto","Closest salesman (automatic)"],["","Me (I assign them)"],...salesmen().map(e=>[String(e.email).toLowerCase(), e.name||e.email])].map(([v,l])=>`<option value="${esc(v)}" ${v===(c.rep_email?String(c.rep_email).toLowerCase():c.auto_route===false?"":"__auto")?"selected":""}>${esc(l)}</option>`).join("")}</select>
-      <p class="small muted" style="margin:4px 0 0">Automatic: each lead goes to whoever's home base is closest to its address (Settings → Lead routing). Either way it lands in New Leads, and only that person is notified.</p></div>
+      <p class="small muted" style="margin:4px 0 0">Automatic: each lead goes to whoever's dispatch address is closest to its address (Settings → Lead routing). Either way it lands in New Leads, and only that person is notified.</p></div>
     <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="lc-active" ${c.active?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Login turned on</span></label>
     <p class="small muted" style="margin:0">They can only send leads into New Leads and see the leads they sent: name, phone, address, face note, and whether you assigned it. ${c.id?"":"After saving, create their login in Supabase → Authentication → Users → Add user, with this same email."}</p>
     <div class="row"><button class="btn primary" id="lc-save">Save</button><button class="btn ghost" data-act="closeModal">Cancel</button>${c.id?`<button class="btn ghost danger" id="lc-del" style="margin-left:auto">Remove</button>`:""}</div>`, box=>{
@@ -2084,8 +2084,8 @@ function editEmployee(email){
       <div class="list" id="em-perms">${PERMS.map(([k,l])=>`<label class="li" style="cursor:pointer;gap:12px"><input type="checkbox" data-perm="${k}" ${perms[k]?"checked":""} style="width:22px;height:22px;accent-color:var(--red)"><span class="grow">${esc(l)}</span></label>`).join("")}</div></div>
     <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="em-active" ${e.active?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Login turned on</span></label>
     <div class="panel stack" style="gap:8px;padding:12px"><span class="label" style="font-size:12px">New leads from lead companies</span>
-      <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="em-auto" ${e.auto_leads?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Gets leads automatically when his home base is the closest</span></label>
-      <div class="field"><label for="em-base">Home base</label><input class="input" id="em-base" value="${esc(e.home_base||"")}" placeholder="City, state (e.g. Aubrey, TX)"></div>
+      <label class="row" style="gap:10px;cursor:pointer"><input type="checkbox" id="em-auto" ${e.auto_leads?"checked":""} style="width:22px;height:22px;accent-color:var(--good)"> <span>Gets leads automatically when his dispatch address is the closest</span></label>
+      <div class="field"><label for="em-base">Dispatch address</label><input class="input" id="em-base" value="${esc(e.home_base||"")}" placeholder="Street, city, ZIP"></div>
       ${e.home_status?`<p class="small ${/^📍/.test(e.home_status)?"muted":""}" style="margin:0">${esc(e.home_status)}</p>`:""}
     </div>
     <div class="panel stack" style="gap:8px;padding:12px"><span class="label" style="font-size:12px">Commission</span>
@@ -2135,7 +2135,7 @@ function settingsView(){
       ${leadCosPanel()}
     </div>
     <div class="panel stack"><h3 class="sec">Lead routing</h3>
-      <p class="small muted" style="margin:0">Leads from lead companies set to <b>Automatic</b> go to whoever's home base is closest to the address. Too far from everyone, or an address that can't be found: it waits in New Leads for you.</p>
+      <p class="small muted" style="margin:0">Leads from lead companies set to <b>Automatic</b> go to whoever's dispatch address is closest to the address. Too far from everyone, or an address that can't be found: it waits in New Leads for you.</p>
       ${routingPanel()}
     </div>
     <div class="panel stack"><h3 class="sec">Lead partners</h3>
