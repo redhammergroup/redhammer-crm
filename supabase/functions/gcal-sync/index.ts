@@ -1,7 +1,7 @@
 // Red Hammer CRM -> Google Calendar (one-way).
-// Every job with an appointment gets a matching event on your Google Calendar, and on the Google Calendar
-// of the salesman on the lead when his calendar is turned on (CRM > Settings > Employees) and shared with
-// the service account. Moving, renaming or clearing the appointment, marking the job dead, or handing the
+// Appointments on leads with no salesman go on your Google Calendar. Appointments on a salesman's lead go
+// only on his Google Calendar (when it's turned on in CRM > Settings > Employees and shared with the
+// service account), never on yours. Moving, renaming or clearing the appointment, marking the job dead, or handing the
 // lead to someone else updates or removes the events.
 //
 // Runs when the database calls it (gcal-sync.sql: right after an appointment changes, plus every 10 minutes).
@@ -141,7 +141,8 @@ async function sync(tx: any) {
   outer: for (const j of jobs) {
     if (j.lost) continue;
     const repCal = j.owner_email ? reps.get(j.owner_email) : undefined;
-    for (const cal of repCal ? ["", repCal] : [""]) {
+    // a salesman's lead: only his calendar (none if his isn't turned on); no salesman: yours
+    for (const cal of j.owner_email ? (repCal ? [repCal] : []) : [""]) {
       const k = j.id + "|" + cal, row = synced.get(k);
       if (!row && Number(j.appt) < now - BACKFILL_DAYS * 864e5) continue; // old appointment never synced: leave it out
       wanted.add(k);
