@@ -109,6 +109,14 @@ async function removeEvent(jobId: string, calId?: string) {
   if (!r.ok && r.status !== 404 && r.status !== 410) throw new Error(`Google refused delete: ${r.status} ${(await r.text()).slice(0, 300)}`);
 }
 
+// What to tell a salesman when Google won't let us write to his calendar
+function calProblem(err: string): string {
+  if (/\b404\b/.test(err)) return "Not shared with the CRM yet. Share it with the address below (not with Gabriel's email), with Make changes to events.";
+  if (/\b403\b/.test(err) && /writer|requiredAccessLevel/i.test(err)) return "Shared, but only to view. Change the CRM address to Make changes to events.";
+  if (/\b403\b/.test(err)) return "Google won't let the CRM into this calendar. Share it with the address below, with Make changes to events.";
+  return err.slice(0, 200);
+}
+
 /* ---------- the sync ---------- */
 // Runs inside one transaction holding a lock, so two runs never overlap and an older run can never
 // finish last and put back an appointment time that was just changed.
@@ -142,7 +150,7 @@ async function sync(tx: any) {
       if (row?.synced_key === key) continue;
       if (calls++ >= MAX_CALLS) break outer;
       try { await putEvent(j, cal || undefined); }
-      catch (e) { if (!cal) throw e; bad.set(cal, String((e as Error)?.message || e).slice(0, 300)); continue; }
+      catch (e) { if (!cal) throw e; bad.set(cal, calProblem(String((e as Error)?.message || e))); continue; }
       if (cal) ok.add(cal);
       await tx`insert into public.gcal_events (job_id, cal, synced_key, starts_at, updated_at) values (${j.id}, ${cal}, ${key}, ${Number(j.appt)}, now())
                 on conflict (job_id, cal) do update set synced_key = excluded.synced_key, starts_at = excluded.starts_at, updated_at = now()`;
@@ -165,7 +173,7 @@ async function sync(tx: any) {
   for (const cal of new Set(reps.values())) {
     if (ok.has(cal) || bad.has(cal)) continue;
     const r = await gcal("GET", "?maxResults=1", undefined, cal);
-    if (r.ok) ok.add(cal); else bad.set(cal, `Google says ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    if (r.ok) ok.add(cal); else bad.set(cal, calProblem(`${r.status} ${await r.text()}`));
   }
   for (const [email, cal] of reps) {
     if (bad.has(cal)) await tx`update public.employees set cal_error = ${bad.get(cal)!} where lower(email) = ${email}`;
