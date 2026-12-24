@@ -95,7 +95,8 @@ begin
     data = jsonb_set(data, '{ownerEmail}', to_jsonb(who))
            || jsonb_build_object('updatedAt', now_ms,
                 'notes', coalesce(data->'notes', '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
-                  'id', 'as' || replace(gen_random_uuid()::text, '-', ''), 't', now_ms, 'kind', 'system', 'text', txt))),
+                  'id', 'as' || replace(gen_random_uuid()::text, '-', ''), 't', now_ms, 'kind', 'system', 'text', txt,
+                  'by', case when public.is_owner() then 'Gabriel' else coalesce((select nullif(name, '') from public.employees where lower(email) = me limit 1), me) end))),
     updated_at = now()
   where id = p_job;
 end;

@@ -367,7 +367,7 @@ const OWNER_EMAIL = "redhammer.exteriors@gmail.com";
 const SUPABASE_URL = "https://muffdeytxkeinsvjikar.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I3tcHupLFIB5q4HzRKczLw_8GHRvGDG";
 const BUCKET = "files";
-const APP_VERSION = "Dec 24 · Dispatch address for lead routing";
+const APP_VERSION = "Dec 24 · Notes show who wrote them";
 /* per-column sort, chosen with the funnel button on each column; remembered on this device */
 const COL_SORTS = [["","Default (needs attention first)"],["newest","Newest first"],["oldest","Oldest first"],["contact","Last contacted"],["name","Name A to Z"],["amount","Biggest contract"],["appt","Soonest appointment"]];
 const colSortFns = {
@@ -663,6 +663,9 @@ const chains = {};
 /* each job's updated_at as the database last had it. A save only lands if nobody changed the job since;
    otherwise we pull the newer copy, re-apply this change on top, and try again (so two devices never wipe each other out). */
 const VER = {};
+/* who's writing: shown under each note they add */
+const myName = () => S.mode==="owner" ? "Gabriel" : (S.me && S.me.name) || myEmail() || "Someone";
+function stampNotes(j, had){ (j.notes||[]).forEach(x=>{ if(x && !x.by && !had.has(x.id)) x.by=myName(); }); }
 function mutateJob(id, fn){
   chains[id] = (chains[id]||Promise.resolve()).then(async () => {
     const base = S.jobs[id]; if(!base) return;
@@ -670,7 +673,7 @@ function mutateJob(id, fn){
     let src = base;
     for(let tries=0; tries<4; tries++){
       const cur = structuredClone(src);
-      fn(cur); cur.updatedAt = Date.now();
+      const had=new Set((src.notes||[]).map(x=>x&&x.id)); fn(cur); stampNotes(cur, had); cur.updatedAt = Date.now();
       S.jobs[id] = cur; renderSoon();
       let q = sb.from("jobs").update(row(cur)).eq("id", id);
       if(VER[id]) q = q.eq("updated_at", VER[id]);
@@ -693,7 +696,7 @@ function mutateJob(id, fn){
 }
 async function createJob(j){
   if(S.offline){ toast("No signal. That lead didn't save."); return; }
-  S.jobs[j.id]=j; renderSoon();
+  stampNotes(j, new Set()); S.jobs[j.id]=j; renderSoon();
   const {data, error} = await sb.from("jobs").insert(row(j)).select("updated_at"); if(error) writeErr(error); else if(data&&data[0]) VER[j.id]=data[0].updated_at;
 }
 /* fix only the partner tag; never rewrite the whole job (that could undo someone's edit) */
@@ -1413,7 +1416,7 @@ function renderPartnerSheet(){
             <div class="grow"><div class="t">${esc(d.name)}</div><div class="s">${fdate(d.t)}</div></div>
             ${d.assetId?`<a class="btn small" href="${urlFor(d.assetId)||"#"}" target="_blank" rel="noopener">Open</a>`:""}</div>`).join("")}</div>`:""}
         </div>`; })()}
-      ${notes.length?`<div class="panel log"><div class="list">${notes.map(x=>`<div class="li"><div class="grow"><div class="s">${fdt(x.t)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.text)}</div></div></div>`).join("")}</div></div>`:""}
+      ${notes.length?`<div class="panel log"><div class="list">${notes.map(x=>`<div class="li"><div class="grow"><div class="s">${fdt(x.t)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.text)}</div>${x.by?`<div class="s small muted" style="margin-top:2px">— ${esc(x.by)}</div>`:""}</div></div>`).join("")}</div></div>`:""}
     </div></div>`;
 }
 
@@ -2357,7 +2360,7 @@ function jobNotes(j){
   </div>
   <div class="panel log">${notes.length?`<div class="list">${notes.map(x=>`<div class="li">
     <div class="ic ${x.kind==="call"?"call":x.kind==="stage"?"stage":""}" aria-hidden="true">${ic[x.kind]||"•"}</div>
-    <div class="grow"><div class="s">${fdt(x.t)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.text)}</div></div>
+    <div class="grow"><div class="s">${fdt(x.t)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.text)}</div>${x.by?`<div class="s small muted" style="margin-top:2px">— ${esc(x.by)}</div>`:""}</div>
     ${delBtn(j,"notes",x.id)}
   </div>`).join("")}</div>`:`<p class="muted small" style="margin:0">No notes yet.</p>`}</div>`;
 }
