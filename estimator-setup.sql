@@ -127,9 +127,7 @@ create policy "estimator access" on public.est_templates
 drop policy if exists "owner full access" on public.est_settings;
 create policy "owner full access" on public.est_settings
   for all to authenticated using (public.is_owner()) with check (public.is_owner());
-drop policy if exists "estimator access" on public.est_settings;
-create policy "estimator access" on public.est_settings
-  for all to authenticated using (public.emp_estimator()) with check (public.emp_estimator());
+-- Who may change which settings (prices are Gabriel's) is in pricing-setup.sql.
 
 revoke all on public.estimates, public.est_templates, public.est_settings, public.estimate_links from anon;
 grant select, insert, update, delete on public.estimates, public.est_templates, public.est_settings, public.estimate_links to authenticated;
